@@ -81,6 +81,23 @@ final class Fixture {
         #expect(try store.setting("k") == "v")
     }
 
+    @Test func openingAnExistingFileNeverCreatesOne() {
+        let path = f.folder.appending(path: "none.sqlite").path
+        #expect(throws: PlanError.notSetUp) { _ = try Store(path: path, existing: true) }
+        #expect(!FileManager.default.fileExists(atPath: path))
+    }
+
+    @Test(arguments: [0, 99]) func openingAnExistingFileNeverMigratesIt(version: Int) {
+        f.rawExecute("PRAGMA user_version = \(version)")
+        #expect(throws: PlanError.differentVersion) { _ = try Store(path: f.path, existing: true) }
+        #expect(f.rawCount("PRAGMA user_version") == version)
+    }
+
+    @Test func openingAnExistingFileReadsWhatTheAppSaved() throws {
+        let s = try store.createSession("from the app")
+        #expect(try Store(path: f.path, existing: true).sessions().map(\.id) == [s.id])
+    }
+
     @Test func newTasksGoLastEvenAfterReordering() throws {
         let s = try store.createSession("s")
         try store.addTasks(["a", "b", "c"], to: s.id)

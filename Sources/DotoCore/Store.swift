@@ -5,15 +5,22 @@ import Foundation
 /// Deleting marks rows with a shared `deletion_id`, so a deletion can be undone as a unit.
 /// `purgeDeleted` erases them for good.
 public final class Store {
-    private let db: Database
-    private let now: () -> Date
+    let db: Database
+    let now: () -> Date
     private let calendar: Calendar
 
-    public init(path: String, now: @escaping () -> Date = Date.init, calendar: Calendar = .current) throws {
+    /// `existing` is for the connector: the file belongs to the app, so it is never created or migrated.
+    public init(path: String, existing: Bool = false, now: @escaping () -> Date = Date.init, calendar: Calendar = .current) throws {
         self.now = now
         self.calendar = calendar
-        db = try Database(path: path)
-        try migrate()
+        if existing, !FileManager.default.fileExists(atPath: path) { throw PlanError.notSetUp }
+        db = try Database(path: path, create: !existing)
+        // Before the pragmas below, which can write to the file.
+        if !existing {
+            try migrate()
+        } else if try version() != Self.migrations.count {
+            throw PlanError.differentVersion
+        }
         // WAL survives a crash or a kill; secure_delete overwrites erased text with zeros.
         try db.script("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;")
     }
@@ -55,8 +62,12 @@ public final class Store {
         """,
     ]
 
+    private func version() throws -> Int {
+        try db.rows("PRAGMA user_version") { $0.int(0) }.first ?? 0
+    }
+
     private func migrate() throws {
-        let version = try db.rows("PRAGMA user_version") { $0.int(0) }.first ?? 0
+        let version = try version()
         guard version <= Self.migrations.count else {
             throw DatabaseError(message: "These tasks were saved by a newer version of doto.")
         }

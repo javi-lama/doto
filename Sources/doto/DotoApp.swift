@@ -40,10 +40,8 @@ enum DotoApp {
     }
 
     private static func databaseFile() throws -> URL {
-        let folder = ProcessInfo.processInfo.environment["DOTO_DATA_DIR"].map { URL(filePath: $0, directoryHint: .isDirectory) }
-            ?? URL.applicationSupportDirectory.appending(path: "doto", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        return folder.appending(path: "doto.sqlite")
+        try FileManager.default.createDirectory(at: DataFolder.url, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        return DataFolder.database
     }
 
     private static func reportUnreadableData(_ error: any Error) {
