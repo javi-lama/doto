@@ -25,6 +25,7 @@ pause() {
 }
 menu() { drive "sleep 0.4; menu"; sleep 0.1; grep "^MENU" $work/log | tail -1 }
 panel() { drive "status now"; sleep 0.1; grep "^PANEL" $work/log | tail -1 }
+listening() { drive "status now"; sleep 0.1; grep "^LISTENING" $work/log | tail -1 }
 sql() { sqlite3 $db "$1" }
 open_panel="pointer 4071.5 -8500; sleep 0.3; pointer 4036 -8500; click 38 38; sleep 0.6"
 leave="pointer 3000 -8500; sleep 1"
@@ -33,6 +34,7 @@ stop; mkdir -p $work/data; start
 check "greets at launch" "$(shown)" "RingWindow"
 sleep 2.6
 check "greeting leaves by itself" "$(shown)" ""
+check "with nothing on screen doto does not listen to the pointer" "$(listening)" "LISTENING false"
 
 drive "pointer 2500 -8500; pointer 2555 -8500; sleep 0.1; pointer 2600 -8500; sleep 0.3"
 check "crossing between displays shows nothing" "$(shown)" ""
@@ -40,6 +42,7 @@ drive "pointer 4071.5 -8500 down; sleep 0.3"
 check "dragging at the edge shows nothing" "$(shown)" ""
 drive "pointer 4000 -8500; pointer 4071.5 -8500; sleep 0.3"
 check "resting at the edge shows the ring" "$(shown)" "RingWindow"
+check "and now it listens" "$(listening)" "LISTENING true"
 drive "pointer 4036 -8500; click 38 38; sleep 0.6"
 check "clicking the ring opens the panel" "$(shown)" "PanelWindow"
 
@@ -72,6 +75,7 @@ drive "pointer 3900 -8500; pick Comment; sleep 0.5; type half a note; sleep 0.2"
 
 drive "$leave"
 check "moving away closes the panel" "$(shown)" ""
+check "and doto stops listening again" "$(listening)" "LISTENING false"
 drive "$open_panel"
 check "an unsent comment is still there, cursor in it" "$(field)" "TEXT half a note {11, 0}"
 drive "esc; sleep 0.4"

@@ -70,8 +70,19 @@ public struct EdgeTracker: Sendable {
     /// When to call `tick` next, if the pointer stays still.
     public private(set) var deadline: TimeInterval?
 
+    /// Strips along the right edges, a little wider than where the ring is revealed. While `needsEveryMove`
+    /// is false, the owner may stop reporting moves until the pointer enters one of them.
+    public private(set) var tripwires: [CGRect]
+
+    /// Whether the next pointer move could change anything.
+    public var needsEveryMove: Bool {
+        // Looser than the tripwires: a pointer at the very border must not count as gone once it has crossed.
+        phase != .hidden || justClosed != nil || tripwires.contains { $0.insetBy(dx: -2, dy: -2).contains(point) }
+    }
+
     public var displays: [Display] {
         didSet {
+            tripwires = Self.tripwires(along: displays)
             let current: Display? = switch phase {
             case .hidden: nil
             case .peeking(let peek): peek.display
@@ -96,6 +107,7 @@ public struct EdgeTracker: Sendable {
 
     public init(displays: [Display]) {
         self.displays = displays
+        tripwires = Self.tripwires(along: displays)
     }
 
     // MARK: Input
@@ -135,7 +147,8 @@ public struct EdgeTracker: Sendable {
 
     public mutating func dismiss() {
         hide()
-        mustLeaveStrip = true
+        // Elsewhere there is nothing to leave, and leaving might never be reported.
+        mustLeaveStrip = edge(at: point) != nil
     }
 
     /// Call when the content's height changes, open or not.
@@ -181,8 +194,12 @@ public struct EdgeTracker: Sendable {
     }
 
     private mutating func updateHidden(at now: TimeInterval) {
+        defer {
+            // Stop waiting for a return even if the pointer never moves again.
+            if let closed = justClosed { deadline = min(deadline ?? .infinity, closed.at + Tuning.reopenWindow) }
+        }
         if let closed = justClosed {
-            if now - closed.at >= Tuning.reopenWindow {
+            if now - closed.at >= Tuning.reopenWindow - Tuning.slack {
                 justClosed = nil
             } else if pressOrigin == nil, closed.open.hotArea.contains(point) {
                 show(.open(fitted(closed.open)))
@@ -251,6 +268,7 @@ public struct EdgeTracker: Sendable {
         let isNear = open.hotArea.insetBy(dx: -Tuning.nearMargin, dy: -Tuning.nearMargin).contains(point)
         if close(after: isNear ? Tuning.nearLinger : Tuning.farLinger, at: now) {
             justClosed = (open, now)
+            deadline = now + Tuning.reopenWindow
         }
     }
 
@@ -268,6 +286,15 @@ public struct EdgeTracker: Sendable {
     }
 
     // MARK: Edges
+
+    private static func tripwires(along displays: [Display]) -> [CGRect] {
+        displays.map { display in
+            let frame = display.frame
+            let isShared = displays.contains { $0.id != display.id && $0.frame.intersects(CGRect(x: frame.maxX, y: frame.minY, width: 1, height: frame.height)) }
+            let width = (isShared ? Tuning.sharedStrip : Tuning.wallStrip) + 2
+            return CGRect(x: frame.maxX - width, y: frame.minY, width: width, height: frame.height)
+        }
+    }
 
     private func edge(at p: CGPoint) -> Edge? {
         guard let display = displays.first(where: { $0.frame.minX <= p.x && p.x <= $0.frame.maxX && $0.frame.minY <= p.y && p.y <= $0.frame.maxY && !startsNextDisplay(p, after: $0) }) else { return nil }

@@ -115,6 +115,7 @@ import SwiftUI
             let editor = window?.firstResponder as? NSTextView
             print("TEXT", editor?.string ?? "-", editor.map { NSStringFromRange($0.selectedRange()) } ?? "")
             if let panel = window as? PanelWindow { print("PANEL", Int(panel.stage.top), Int(panel.stage.height), "of", Int(panel.frame.height - 80), "clicks=\(!panel.ignoresMouseEvents)") }
+            print("LISTENING", edge.isListening)
             print("STATUS \(rest) active=\(NSApp.isActive)", shown, "focus=\(window?.firstResponder.map { String(describing: type(of: $0)) } ?? "none")")
             fflush(stdout)
         default: print("UNKNOWN \(command)")

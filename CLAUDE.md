@@ -22,6 +22,8 @@ Use the scripts, not bare `swift build`. This Mac has no Xcode, and `@State` doe
 - The invisible test display hides real bugs: macOS neither scrolls there nor cuts animations short. Check slides and scrolling with `DOTO_DRIVE=onscreen`, as the end of `e2e.sh` does.
 - A window taken off screen and put back does not animate until the next turn. `EdgeWindow.leave` waits for it, or the panel vanishes.
 - A driven test build must never take the keyboard, or it eats what the user types. `PanelWindow.canBecomeKey` prevents it.
+- Never keep a `mouseMoved` monitor while nothing is on screen. Each move anywhere wakes doto. `Tripwire` waits instead, and `EdgeTracker.needsEveryMove` decides.
+- Slide windows' content with `EdgeWindow.play`, not SwiftUI `offset`: that lays out every row on every frame.
 - Animate window content, never window frames: a moving window shows on the display to the right.
 - Settle layout before starting a slide, or text reflows on its way in.
 - doto is never the active app. Without `allowsWindowActivationEvents`, the first click on a row is swallowed.

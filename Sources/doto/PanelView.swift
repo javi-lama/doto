@@ -34,13 +34,10 @@ struct PanelView: View {
         .overlay(shape.strokeBorder(Theme.ink.opacity(contrast == .increased ? 0.6 : 0.12), lineWidth: contrast == .increased ? 1 : 0.5))
         .shadow(color: .black.opacity(0.16), radius: 18, y: 8)
         .tint(Theme.accent)
-        .scaleEffect(stage.isShown || reduceMotion ? 1 : 0.9, anchor: UnitPoint(x: 1, y: stage.origin))
         .padding(.top, PanelWindow.bleed + stage.top)
         .frame(maxHeight: .infinity, alignment: .top)
         .padding(.leading, PanelWindow.bleed)
         .padding(.trailing, PanelGeometry.panelMargin)
-        .offset(x: stage.isShown || reduceMotion ? 0 : PanelGeometry.panelWidth + PanelGeometry.panelMargin + PanelWindow.bleed)
-        .opacity(stage.isShown || !reduceMotion ? 1 : 0)
         .onChange(of: heights[model.screen], initial: true) { _, height in if let height { onContentHeight(height) } }
         .onChange(of: stage.openings) { placeCursor() }
         .onChange(of: model.screen) { placeCursor() }

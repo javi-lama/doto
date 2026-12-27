@@ -495,3 +495,100 @@ struct SplitMix: RandomNumberGenerator {
         #expect(panel(t).height == 700)
     }
 }
+
+/// macOS wakes doto for every pointer move it listens to, anywhere on any screen. So it listens only when
+/// the tracker needs that, and otherwise waits for the pointer to touch a tripwire at the edge.
+@Suite struct TripwireTests {
+    @Test func aPointerAwayFromTheEdgeNeedsNoListening() {
+        var t = tracker()
+        t.pointer(middle, at: 0)
+        #expect(!t.needsEveryMove)
+        t.pointer(wall, at: 1)
+        #expect(t.needsEveryMove)
+        t.pointer(middle, at: 1.01)
+        #expect(!t.needsEveryMove)
+    }
+
+    /// A resting pointer sends nothing, so the wait for a return must end by itself.
+    @Test func listeningStopsSoonAfterThePanelCloses() {
+        var t = openTracker()
+        t.pointer(CGPoint(x: 4000, y: 500), at: 1)
+        t.pointer(middle, at: 2)
+        t.tick(at: 2.08)
+        #expect(t.phase == .hidden)
+        #expect(t.needsEveryMove, "it could still be caught on its way out")
+        // One more move, then rest.
+        t.pointer(CGPoint(x: 2900, y: 400), at: 2.2)
+        while let deadline = t.deadline, deadline < 10 { t.tick(at: deadline) }
+        #expect(!t.needsEveryMove)
+    }
+
+    /// The tripwire must be hit wherever the ring could be revealed.
+    @Test func everyRevealingPointIsBehindATripwire() {
+        for x in stride(from: 2500.0, to: 4072, by: 0.5) {
+            // A pointer is always on a display, whose right border already belongs to the next one.
+            for y in stride(from: 1.0, to: 1440, by: 97) where [external, laptop].contains(where: { $0.frame.contains(CGPoint(x: x, y: y)) }) {
+                var t = tracker()
+                t.pointer(CGPoint(x: x, y: y), at: 0)
+                t.tick(at: 5)
+                if isPeeking(t) { #expect(t.tripwires.contains { $0.contains(CGPoint(x: x, y: y)) }, "\(x), \(y)") }
+            }
+        }
+        #expect(tracker().tripwires.allSatisfy { $0.width <= 16 })
+    }
+
+    @Test func tripwiresFollowTheDisplays() {
+        var t = tracker()
+        t.displays = [external]
+        #expect(t.tripwires.count == 1)
+        #expect(t.tripwires[0].maxX == external.frame.maxX)
+    }
+
+    /// The same walk, once hearing everything and once hearing only what the app now listens to.
+    /// Any difference would be something the person at the Mac could notice.
+    @Test(arguments: 0..<40) func sleepingChangesNothing(seed: UInt64) {
+        var rng = SplitMix(state: seed &+ 1000)
+        var (all, few) = (tracker(), tracker())
+        var (now, down, heard) = (0.0, false, 0)
+        var at = middle
+        var reveals = 0
+        func advance(_ t: inout EdgeTracker, to until: Double) {
+            var guardrail = 0
+            while let deadline = t.deadline, deadline <= until, guardrail < 50 { t.tick(at: max(deadline, now)); guardrail += 1 }
+        }
+        for step in 0..<4000 {
+            let from = at
+            let x: CGFloat = switch Int.random(in: 0..<5, using: &rng) {
+            case 0: .random(in: 4056...4072, using: &rng)
+            case 1: .random(in: 2540...2564, using: &rng)
+            case 2: .random(in: 3650...4072, using: &rng)
+            case 3: at.x + .random(in: -3...3, using: &rng)
+            default: .random(in: 0...4072, using: &rng)
+            }
+            at = CGPoint(x: min(max(x, 0), 4071.9), y: .random(in: 0...1440, using: &rng))
+            let pressed = Int.random(in: 0..<14, using: &rng) == 0
+            if pressed { down.toggle() }
+            let crossed = few.tripwires.contains { $0.contains(at) && !$0.contains(from) }
+            all.pointer(at, buttonDown: down, at: now)
+            if few.needsEveryMove || crossed || pressed { few.pointer(at, buttonDown: down, at: now); heard += 1 }
+            #expect(all.phase == few.phase, "step \(step)")
+            if isPeeking(all) { reveals += 1 }
+            switch Int.random(in: 0..<40, using: &rng) {
+            case 0..<8 where isPeeking(all):
+                all.clickRing(at: now); few.clickRing(at: now)
+            case 9 where all.phase != .hidden:
+                all.dismiss(); few.dismiss()
+            case 10:
+                // The app reads the pointer before opening from Spotlight.
+                few.pointer(at, buttonDown: down, at: now)
+                all.summon(on: laptop, at: now); few.summon(on: laptop, at: now)
+            default: break
+            }
+            let until = now + .random(in: 0.001...0.3, using: &rng)
+            advance(&all, to: until); advance(&few, to: until)
+            now = until
+            guard all.phase == few.phase else { Issue.record("\(all.phase) but \(few.phase), step \(step)"); return }
+        }
+        #expect(reveals > 20 && heard < 3900, "reveals \(reveals), heard \(heard)")
+    }
+}

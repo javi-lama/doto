@@ -38,13 +38,13 @@ enum Theme {
 /// Springs, so anything can be interrupted midway. Critically damped, except the ring: the pointer
 /// arrives at the edge with speed, and the ring answers with a little of its own.
 enum Motion {
-    static let open = Animation.spring(response: 0.34, dampingFraction: 1)
-    static let close = Animation.spring(response: 0.3, dampingFraction: 1)
+    static let open = Slide.Spring(response: 0.34)
+    static let close = Slide.Spring(response: 0.3)
     /// The panel always leaves from rest and at its own pace. Lending it the pointer's speed made it vanish.
-    static let leave = Animation.spring(response: 0.75, dampingFraction: 1)
+    static let leave = Slide.Spring(response: 0.75)
     /// For small marks that answer a click.
     static let pop = Animation.spring(response: 0.3, dampingFraction: 0.6)
-    static let ring = Animation.spring(response: 0.32, dampingFraction: 0.74)
+    static let ring = Slide.Spring(response: 0.32, damping: 0.74)
     static let layout = Animation.spring(response: 0.34, dampingFraction: 1)
     static let press = Animation.spring(response: 0.18, dampingFraction: 1)
     static let hover = Animation.easeOut(duration: 0.12)

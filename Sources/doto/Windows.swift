@@ -2,12 +2,8 @@ import AppKit
 import DotoCore
 import SwiftUI
 
-/// Whether a window's content is on stage. The windows themselves never move sideways: they end at the
-/// screen edge and clip their content, so nothing spills onto a display to the right.
+/// What a window tells its content.
 @MainActor @Observable final class Stage {
-    var isShown = false
-    /// Where on the panel's height its ring was, from 0 at the top. The panel grows from there and returns there.
-    var origin = 0.5
     /// The panel's place in its window, which is as tall as the screen allows so that it never has to resize.
     var top: CGFloat = 0
     var height = PanelGeometry.panelMinHeight
@@ -15,10 +11,13 @@ import SwiftUI
     var openings = 0
 }
 
+/// A window whose content slides in from the screen edge. The window itself never moves sideways: it ends at
+/// the edge and clips its content, so nothing spills onto a display to the right.
 class EdgeWindow: NSPanel {
     let stage = Stage()
-    /// The latest decision. `stage.isShown` follows a moment later.
+    /// The latest decision. The slide follows a moment later.
     fileprivate var isWanted = false
+    fileprivate var slide = Slide()
 
     init(content: some View) {
         super.init(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
@@ -39,6 +38,7 @@ class EdgeWindow: NSPanel {
         #endif
         let host = NSHostingView(rootView: content.environment(stage).allowsWindowActivationEvents())
         host.sizingOptions = []
+        host.wantsLayer = true
         contentView = host
     }
 
@@ -62,21 +62,25 @@ class EdgeWindow: NSPanel {
 
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 
-    fileprivate func enter(_ frame: CGRect, with animation: Animation) {
-        isWanted = true
+    fileprivate func enter(_ frame: CGRect, with spring: Slide.Spring) {
         ignoresMouseEvents = false
         if frame != self.frame { setFrame(frame, display: true) }
+        // Already in, or on its way: only the place changed.
+        guard !isWanted else { return }
+        isWanted = true
         contentView?.layoutSubtreeIfNeeded()
+        if !isVisible { slide = Slide() }
+        play()
         orderFrontRegardless()
-        // Start next turn, once the content has its final size. Otherwise the slide also animates the
-        // layout, and text reflows on its way in.
+        // Start next turn, once the content has settled.
         DispatchQueue.main.async { [self] in
             guard isWanted else { return }
-            withAnimation(animation) { stage.isShown = true }
+            slide.go(to: 1, spring, at: CACurrentMediaTime())
+            play()
         }
     }
 
-    fileprivate func leave(with animation: Animation) {
+    fileprivate func leave(with spring: Slide.Spring) {
         guard isWanted else { return }
         isWanted = false
         // Clicks go to whatever is underneath as soon as it starts to leave.
@@ -85,13 +89,41 @@ class EdgeWindow: NSPanel {
         // The change would count as finished at once, and the panel would vanish instead of sliding out.
         DispatchQueue.main.async { [self] in
             guard !isWanted else { return }
-            withAnimation(animation, completionCriteria: .logicallyComplete) {
-                stage.isShown = false
-            } completion: { [weak self] in
-                guard let self, !isWanted else { return }
+            slide.go(to: 0, spring, at: CACurrentMediaTime())
+            play()
+            let leaving = slide
+            DispatchQueue.main.asyncAfter(deadline: .now() + slide.end - slide.start) { [weak self] in
+                guard let self, !isWanted, slide == leaving else { return }
                 orderOut(nil)
             }
         }
+    }
+
+    /// How the content looks at a point of the slide, from 0, out of sight, to 1, in place.
+    fileprivate func pose(at value: Double) -> CATransform3D { CATransform3DIdentity }
+
+    /// Hands the whole slide to macOS at once. Moving the content with SwiftUI instead lays out every row
+    /// again on every frame, which cost most of the CPU doto used.
+    private func play() {
+        guard let layer = contentView?.layer else { return }
+        let values = slide.frames(perSecond: 120)
+        let animation = CAKeyframeAnimation(keyPath: Self.fades ? "opacity" : "transform")
+        animation.values = values.map { Self.fades ? min(max($0, 0), 1) as Any : NSValue(caTransform3D: pose(at: $0)) }
+        animation.duration = max(slide.end - slide.start, 0.001)
+        animation.beginTime = layer.convertTime(slide.start, from: nil)
+        // The last frame stays, so nothing flashes into place before a slide or after one.
+        animation.fillMode = .both
+        animation.isRemovedOnCompletion = false
+        layer.removeAnimation(forKey: "slide")
+        layer.add(animation, forKey: "slide")
+    }
+
+    /// With Reduce Motion, slides become fades.
+    private static var fades: Bool {
+        #if DEBUG
+        if DebugDriver.access.reduceMotion { return true }
+        #endif
+        return NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     }
 }
 
@@ -112,6 +144,10 @@ final class RingWindow: EdgeWindow {
     }
 
     func hide() { leave(with: Motion.close) }
+
+    override fileprivate func pose(at value: Double) -> CATransform3D {
+        CATransform3DMakeTranslation((1 - value) * (PanelGeometry.ringSize + Self.padding + PanelGeometry.ringInset), 0, 0)
+    }
 
     /// The ring is a button, and here SwiftUI's button swallows the right click meant for its menu.
     override func sendEvent(_ event: NSEvent) {
@@ -141,6 +177,8 @@ final class PanelWindow: EdgeWindow {
     var onContentHeight: (CGFloat) -> Void = { _ in }
     private let model: AppModel
     private var panel = CGRect.zero
+    /// The height of the ring that opened the panel. The panel grows from there and returns there.
+    private var origin: CGFloat = 0
 
     init(model: AppModel) {
         self.model = model
@@ -161,7 +199,7 @@ final class PanelWindow: EdgeWindow {
 
     func show(_ panel: CGRect, on display: Display, from origin: CGFloat) {
         model.panelWillOpen()
-        stage.origin = min(max((panel.maxY - origin) / panel.height, 0), 1)
+        self.origin = min(max(origin, panel.minY), panel.maxY)
         alphaValue = 1
         place(panel, on: display)
         enter(frame(on: display), with: Motion.open)
@@ -172,8 +210,19 @@ final class PanelWindow: EdgeWindow {
 
     /// Follows a panel whose content changed. Before the slide in there is nothing to see, so nothing to animate.
     func resize(to panel: CGRect, on display: Display) {
-        guard stage.isShown else { return place(panel, on: display) }
+        guard isWanted, slide.target == 1 else { return place(panel, on: display) }
         withAnimation(Motion.layout) { place(panel, on: display) }
+    }
+
+    override fileprivate func pose(at value: Double) -> CATransform3D {
+        let scale = 0.9 + 0.1 * value
+        let pivot = CGPoint(x: panel.maxX - frame.minX, y: origin - frame.minY)
+        let distance = (1 - value) * (PanelGeometry.panelWidth + PanelGeometry.panelMargin + Self.bleed)
+        // In order: bring the pivot to zero, scale, then put it back and slide.
+        return CATransform3DConcat(
+            CATransform3DConcat(CATransform3DMakeTranslation(-pivot.x, -pivot.y, 0), CATransform3DMakeScale(scale, scale, 1)),
+            CATransform3DMakeTranslation(pivot.x + distance, pivot.y, 0)
+        )
     }
 
     private func place(_ panel: CGRect, on display: Display) {
