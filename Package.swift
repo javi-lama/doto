@@ -10,6 +10,7 @@ let package = Package(
     targets: [
         .target(name: "DotoCore", linkerSettings: [.linkedLibrary("sqlite3")]),
         .executableTarget(name: "doto", dependencies: ["DotoCore"]),
+        .executableTarget(name: "doto-mcp", dependencies: ["DotoCore"]),
         .testTarget(
             name: "DotoCoreTests",
             dependencies: ["DotoCore"],

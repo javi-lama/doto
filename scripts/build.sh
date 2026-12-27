@@ -3,11 +3,13 @@
 set -e
 cd "${0:A:h}/.." && source scripts/env.sh
 if [[ "$1" == "--debug" ]]; then config=debug name=doto-dev id=app.doto.dev; else config=release name=doto id=app.doto; fi
-swift build -c $config --product doto 2>&1 | sed $'s/\x1b\\[[0-9;]*m//g' | grep -E -A5 "error:" | grep -v swift-frontend && exit 1
+swift build -c $config 2>&1 | sed $'s/\x1b\\[[0-9;]*m//g' | grep -E -A5 "error:" | grep -v swift-frontend && exit 1
 app=dist/$name.app
 rm -rf $app
 mkdir -p $app/Contents/MacOS $app/Contents/Resources
-cp "$(swift build -c $config --show-bin-path)/doto" $app/Contents/MacOS/$name
+built="$(swift build -c $config --show-bin-path)"
+cp "$built/doto" $app/Contents/MacOS/$name
+cp "$built/doto-mcp" $app/Contents/MacOS/
 if [[ ! -f Resources/doto.icns ]]; then
   icons=$(mktemp -d)/doto.iconset
   swift scripts/icon.swift $icons && iconutil -c icns $icons -o Resources/doto.icns
