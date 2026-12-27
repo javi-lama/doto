@@ -1,5 +1,33 @@
 import Foundation
 
+/// Limits on what Claude writes. The user's own tasks are never held to them.
+enum PlanLimit {
+    static let titleLength = 120
+    static let newTasks = 20
+}
+
+public struct NewTask: Equatable, Sendable {
+    public var title: String
+    public var comment: String?
+}
+
+/// One line of a session's new order.
+public enum PlannedTask: Equatable, Sendable {
+    case existing(UUID, rewording: String?)
+    case new(NewTask)
+}
+
+/// A session as Claude reads it.
+public struct SessionSnapshot: Equatable, Sendable {
+    public var id: UUID
+    public var title: String
+    public var open: [TaskItem]
+    /// Titles of the last checked tasks, newest first, so finished work is not planned again.
+    public var checked: [String]
+    /// Changes whenever the open tasks do, so an update based on an old reading can be refused.
+    public var revision: String
+}
+
 /// Why a planned session was refused. Claude reads these, so each says what to do next where it can.
 public enum PlanError: Error, Equatable, LocalizedError {
     case notSetUp
