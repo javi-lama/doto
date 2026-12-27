@@ -37,6 +37,8 @@ public struct Toast: Equatable, Sendable, Identifiable {
     private var taskDrafts: [UUID: String] = [:]
 
     private var currentID: UUID?
+    /// What the field held when the edit in progress began.
+    private var textBeforeEditing = ""
     private var historyOrigin: Screen = .tasks
     private var undoStack: [Deletion] = []
     /// Just-checked tasks still on screen, each with the number of the click that checked it.
@@ -234,14 +236,17 @@ public struct Toast: Equatable, Sendable, Identifiable {
         commitEditing()
         editing = target
         editingText = text
+        textBeforeEditing = text
     }
 
     /// Saves the edit in progress. An empty title is treated as a change of mind.
+    /// Text left as it was is not written, or it would undo a change Claude saved in the meantime.
     public func commitEditing() {
         guard let target = editing else { return }
         let text = editingText
         editing = nil
         editingText = ""
+        guard text != textBeforeEditing else { return reload() }
         let title = Self.oneLine(text)
         guard !title.isEmpty else { return }
         perform {

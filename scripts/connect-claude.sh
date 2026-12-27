@@ -10,8 +10,13 @@ if [[ -z "$DOTO_CLAUDE_CONFIG" ]]; then
     exit 1
   fi
   # pgrep does not find the Claude app. An open one would write its settings over this change.
-  if [[ $(osascript -e 'application id "com.anthropic.claudefordesktop" is running') == true ]]; then
+  # Anything but a plain false, an error included, leaves the settings alone.
+  state=$(osascript -e 'application id "com.anthropic.claudefordesktop" is running') || state=unknown
+  if [[ $state == true ]]; then
     echo "Quit Claude first, then run this in Terminal." >&2
+    exit 1
+  elif [[ $state != false ]]; then
+    echo "Could not tell whether Claude is open. Quit it, then try again." >&2
     exit 1
   fi
 fi
@@ -19,6 +24,8 @@ fi
 import json, os, shutil, sys, tempfile
 
 path, command = sys.argv[1:]
+# A symbolic link stays one: the file it points to is the one changed.
+path = os.path.realpath(path)
 
 
 def stop(why):

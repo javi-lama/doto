@@ -54,8 +54,8 @@ public enum PlanError: Error, Equatable, LocalizedError {
         case .repeated(let title): "“\(title)” is in the list twice."
         case .unknownTask(let id): "No open task in this session has the id \(id)."
         case .duplicate(let title): "“\(title)” is already in this session. Leave it out."
-        case .badTitle(let title): "A title must be one line of 1 to 120 characters. This one is not: “\(title.prefix(60))”."
-        case .tooMany(let count): "At most 20 new tasks at a time, not \(count)."
+        case .badTitle(let title): "A title must be one line of 1 to \(PlanLimit.titleLength) characters. This one is not: “\(title.prefix(60))”."
+        case .tooMany(let count): "At most \(PlanLimit.newTasks) new tasks at a time, not \(count)."
         case .noTasks: "A new session needs at least one task."
         }
     }

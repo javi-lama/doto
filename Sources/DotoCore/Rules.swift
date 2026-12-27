@@ -18,6 +18,8 @@ public enum Rules {
         3. Write the one-sentence objective    reworded, was "objective"
         4. Send to co-authors                  yours, was 2nd
 
+    - After saving, say which session the tasks went to.
+
     ## The user's own tasks
     - Keep them all. Move one only when the order of work needs it.
     - Reword one only when it is vague or too big, and keep its meaning. To split one, reword it as the first step and add the rest.

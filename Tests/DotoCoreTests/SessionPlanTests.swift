@@ -176,6 +176,14 @@ import Testing
         #expect(created.title == x && created.open.map(\.title) == [y])
     }
 
+    @Test func aNulCharacterDoesNotCutACommentShort() throws {
+        let created = try store.createSession("New", with: [
+            NewTask(title: "a", comment: "keep\0lost"), NewTask(title: "b", comment: "\0"), NewTask(title: "c", comment: " \0 ")])
+        #expect(created.open.map { $0.comments.map(\.body) } == [["keeplost"], [], []])
+        let after = try store.update(created.id, from: created.revision, to: keep(created) + [.new(NewTask(title: "d", comment: "keep\0lost"))])
+        #expect(after.open.last?.comments.map(\.body) == ["keeplost"])
+    }
+
     @Test func theUsersOwnTitlesAreNotJudged() throws {
         let long = String(repeating: "x", count: 200)
         let s = try make(long, "same", "same")

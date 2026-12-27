@@ -106,7 +106,8 @@ extension Store {
             case .new(let task):
                 let title = try validTitle(task.title)
                 added.append(title)
-                let comment = task.comment.map(trimmed) ?? ""
+                // SQLite would cut the text at a NUL.
+                let comment = trimmed(task.comment?.replacingOccurrences(of: "\0", with: "") ?? "")
                 return .new(NewTask(title: title, comment: comment.isEmpty ? nil : comment))
             }
         }

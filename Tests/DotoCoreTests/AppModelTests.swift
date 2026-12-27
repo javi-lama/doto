@@ -130,6 +130,50 @@ import Testing
         #expect(try relaunched().tasks.map(\.title) == ["new"])
     }
 
+    @Test func anUntouchedEditDoesNotUndoClaudesRewording() throws {
+        add("objective")
+        let task = model.tasks[0]
+        model.beginEditing(.task(task.id), text: task.title)
+        let claude = try Store(path: f.path, existing: true)
+        let seen = try claude.snapshot(of: task.sessionID)
+        _ = try claude.update(seen.id, from: seen.revision, to: [.existing(task.id, rewording: "Write the objective")])
+        model.panelDidClose()
+        #expect(model.editing == nil)
+        #expect(titles == ["Write the objective"])
+        #expect(try relaunched().tasks.map(\.title) == ["Write the objective"])
+    }
+
+    @Test func anUntouchedEditOfACommentOrASessionNameWritesNothing() throws {
+        add("a")
+        let claude = try Store(path: f.path, existing: true)
+        let task = model.tasks[0].id
+        model.commentDrafts[task] = "old note"
+        model.submitComment(to: task)
+        let comment = model.tasks[0].comments[0]
+        model.beginEditing(.comment(comment.id), text: comment.body)
+        try claude.editComment(comment.id, to: "new note")
+        model.commitEditing()
+        #expect(model.tasks[0].comments.map(\.body) == ["new note"])
+
+        let session = try #require(model.current)
+        model.beginEditing(.session(session.id), text: session.title)
+        try claude.renameSession(session.id, to: "Abstract")
+        model.commitEditing()
+        #expect(model.current?.title == "Abstract")
+    }
+
+    @Test func aTypedEditWinsOverClaudesRewording() throws {
+        add("objective")
+        let task = model.tasks[0]
+        model.beginEditing(.task(task.id), text: task.title)
+        let claude = try Store(path: f.path, existing: true)
+        let seen = try claude.snapshot(of: task.sessionID)
+        _ = try claude.update(seen.id, from: seen.revision, to: [.existing(task.id, rewording: "Write the objective")])
+        model.editingText = "My objective"
+        model.panelDidClose()
+        #expect(titles == ["My objective"])
+    }
+
     @Test func startingAnotherEditSavesTheFirst() {
         add("a", "b")
         model.beginEditing(.task(model.tasks[0].id), text: "a")

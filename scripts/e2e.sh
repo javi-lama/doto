@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Drives the real app end to end and checks what reached the database. Takes about 40 seconds.
+# Drives the real app end to end and checks what reached the database. Takes about a minute.
 # Runs on a fake display with throwaway data: your pointer, keyboard and tasks are not touched.
 # macOS keeps menus on a real screen, so three flash for a moment in a corner.
 # An open menu also takes the keyboard, so the script first waits until you have paused for 3 seconds.
@@ -27,7 +27,7 @@ menu() { drive "sleep 0.4; menu"; sleep 0.1; grep "^MENU" $work/log | tail -1 }
 panel() { drive "status now"; sleep 0.1; grep "^PANEL" $work/log | tail -1 }
 listening() { drive "status now"; sleep 0.1; grep "^LISTENING" $work/log | tail -1 }
 sql() { sqlite3 $db "$1" }
-claude() { # tool, arguments: asks doto-mcp as Claude does, prints what Claude would read
+mcp() { # tool, arguments: asks doto-mcp as Claude does, prints what Claude would read
   print -r -- '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"'$1'","arguments":'$2'}}' |
     DOTO_DATA_DIR=$work/data $app/Contents/MacOS/doto-mcp | json 'd["result"]["content"][0]["text"]'
 }
@@ -112,9 +112,10 @@ stop
 # Claude saves while doto runs. Starts from no tasks, so the rows are at known places.
 mv $work/data $work/before; mkdir $work/data; start; sleep 2.6
 drive "$open_panel; type objective; return; type Send to co-authors; return; sleep 0.5; $leave"
-session=$(claude start_export '{}' | json 'd["sessions"][0]["id"]')
-plan=$(claude read_session '{"session_id":"'$session'"}' | json 'json.dumps({"session_id": d["session"]["id"], "revision": d["revision"], "tasks": [{"title": "Open the template"}, {"id": d["open"][0]["id"], "title": "Write the objective"}, {"id": d["open"][1]["id"]}]})')
-claude update_session "$plan" >/dev/null
+session=$(mcp start_export '{}' | json 'd["sessions"][0]["id"]')
+plan=$(mcp read_session '{"session_id":"'$session'"}' | json 'json.dumps({"session_id": d["session"]["id"], "revision": d["revision"], "tasks": [{"title": "Open the template"}, {"id": d["open"][0]["id"], "title": "Write the objective"}, {"id": d["open"][1]["id"]}]})')
+reply=$(mcp update_session "$plan")
+[[ $reply == '{'* ]] || echo "update_session refused: $reply"  # A saved session comes back as JSON.
 drive "pointer 4071.5 -8500; sleep 0.3; speech"; sleep 0.1
 check "the ring counts what Claude added" "$(grep -o "Open doto, [0-9]* tasks left" $work/log | tail -1)" "Open doto, 3 tasks left"
 drive "pointer 4036 -8500; click 38 38; sleep 0.6; click 190 122; sleep 0.5"

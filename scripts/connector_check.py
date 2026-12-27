@@ -87,7 +87,9 @@ class Server:
         """Closes stdin, as Claude does, and notes anything left over."""
         self.process.stdin.close()
         try:
-            self.process.wait(timeout=1)
+            status = self.process.wait(timeout=1)
+            if status:
+                unclean.append("exit status %d after stdin closed" % status)
         except subprocess.TimeoutExpired:
             unclean.append("still running 1 second after stdin closed")
             self.process.kill()
@@ -408,6 +410,24 @@ def check_connect(folder):
     check("broken JSON, or mcpServers as a list: exit 1 and nothing changed", not wrong, wrong)
 
 
+def check_connect_link(folder):
+    """A settings file kept elsewhere, with a symbolic link where Claude looks for it."""
+    real = os.path.join(folder, "dotfiles", "claude.json")
+    path = os.path.join(folder, "Claude", "claude_desktop_config.json")
+    os.makedirs(os.path.dirname(real))
+    os.makedirs(os.path.dirname(path))
+    original = pretty({"mcpServers": {}, "last": 1})
+    with open(real, "wb") as file:
+        file.write(original)
+    os.symlink(real, path)
+    ran = script("connect-claude.sh", folder, DOTO_CLAUDE_CONFIG=path)
+    found = {"exit": ran.returncode, "err": ran.stderr.decode(), "link": os.path.islink(path),
+             "file": read(real), "backup": read(real + ".before-doto")}
+    check("settings that are a symbolic link: the real file changes and the link stays",
+          found["exit"] == 0 and found["link"] and found["file"] == pretty({"mcpServers": {"doto": {"command": installed}}, "last": 1})
+          and found["backup"] == original, found)
+
+
 def check_duet(folder):
     out = os.path.join(folder, "out")
     variables = {"DOTO_DATA_DIR": folder, "DOTO_OUT": out, "DOTO_MCP": mcp}
@@ -458,7 +478,7 @@ def main():
             os.mkdir(template)
             make_data(template)
             for test in (check_restart, check_race, check_change_in_app, check_killed_create, check_killed_update,
-                         check_connect, check_duet):
+                         check_connect, check_connect_link, check_duet):
                 folder = os.path.join(work, test.__name__)
                 shutil.copytree(template, folder)
                 try:

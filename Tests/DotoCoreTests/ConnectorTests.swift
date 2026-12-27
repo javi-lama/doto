@@ -146,6 +146,17 @@ import Testing
         if expected == -32700 { #expect(message["id"] is NSNull) }
     }
 
+    /// -1e400 parses to minus infinity, which cannot be written back.
+    @Test(arguments: [
+        "{\"id\":-1e400,\"method\":\"ping\",\"jsonrpc\":\"2.0\"}",
+        "{\"id\":-1e400}",
+        "{\"id\":1,\"method\":\"ping\",\"params\":{\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":-1e400}}}",
+    ]) func aNumberThatCannotBeWrittenBackIsRefused(line: String) throws {
+        let message = try send(line: line)
+        #expect(code(message) == -32600)
+        #expect(message["id"] is NSNull)
+    }
+
     @Test func aBlankLineGetsNoReply() {
         for line in ["", "  ", "\r"] { #expect(connector.reply(to: line) == nil) }
     }
@@ -179,8 +190,22 @@ import Testing
     @Test func thereAreExactlyFourTools() throws {
         let tools = try #require(try result("tools/list")["tools"] as? [[String: Any]])
         #expect(tools.compactMap { $0["name"] as? String } == toolNames)
-        #expect(tools.compactMap { $0["description"] as? String }.map { String($0.prefix(20)) } == [
-            "Call this first when", "Returns a session's ", "Creates a new sessio", "Saves the full new o",
+        #expect(tools.compactMap { $0["description"] as? String } == [
+            "Call this first whenever the user wants tasks sent to doto, their to-do app, or a doto session planned. Returns the user's rules, which you must follow, and their sessions.",
+            "Returns a session's open tasks in order, its recently checked tasks, and the revision that update_session needs. Call it before planning around existing tasks.",
+            "Creates a new session with 1 to 20 tasks. Only after the user has seen the list and said yes.",
+            "Saves the full new order of a session. List every open task by id, adding a title only to reword it, and put new tasks where they belong. Only after the user has seen the list and said yes.",
+        ])
+        let text = ["type": "string"]
+        let newTask: [String: Any] = ["type": "object", "properties": ["title": text, "comment": text], "required": ["title"], "additionalProperties": false]
+        let oldTask: [String: Any] = ["type": "object", "properties": ["id": text, "title": text], "required": ["id"], "additionalProperties": false]
+        #expect((tools[2]["inputSchema"] as? NSDictionary) == [
+            "type": "object", "properties": ["name": text, "tasks": ["type": "array", "items": newTask]],
+            "required": ["name", "tasks"], "additionalProperties": false,
+        ])
+        #expect((tools[3]["inputSchema"] as? NSDictionary) == [
+            "type": "object", "properties": ["session_id": text, "revision": text, "tasks": ["type": "array", "items": ["anyOf": [oldTask, newTask]]]],
+            "required": ["session_id", "revision", "tasks"], "additionalProperties": false,
         ])
         #expect(tools.map { $0["annotations"] as? NSDictionary } == [
             ["openWorldHint": false, "readOnlyHint": true], ["openWorldHint": false, "readOnlyHint": true],
@@ -337,6 +362,7 @@ import Testing
         #expect(try Data(contentsOf: rulesFile) == Data(Rules.defaults.utf8))
         #expect(Rules.defaults.hasPrefix("# How to plan tasks for doto\n\nEdit this file freely."))
         #expect(Rules.defaults.contains("\n\n    1. Open the abstract template          yours\n"))
+        #expect(Rules.defaults.contains("yours, was 2nd\n\n- After saving, say which session the tasks went to.\n\n## The user's own tasks"))
         #expect(Rules.defaults.hasSuffix("with no numbers and no comments.\n"))
         try Data("Mis reglas: máximo 3.\n".utf8).write(to: rulesFile)
         #expect(try call("start_export").body["rules"] as? String == "Mis reglas: máximo 3.\n")

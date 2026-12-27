@@ -32,6 +32,10 @@ public final class Connector {
             return envelope(NSNull(), error: ProtocolError(code: -32700, message: "Parse error"))
         }
         let request = message as? [String: Any]
+        // A number too large, such as -1e400, is read as infinity, which cannot be written back in a reply.
+        if let request, !JSONSerialization.isValidJSONObject(request) {
+            return envelope(NSNull(), error: ProtocolError(code: -32600, message: "Invalid request"))
+        }
         guard let request, let method = request["method"] as? String else {
             return envelope(request?["id"] ?? NSNull(), error: ProtocolError(code: -32600, message: "Invalid request"))
         }
@@ -88,7 +92,7 @@ public final class Connector {
         return Self.json(["jsonrpc": "2.0", "id": id, "error": body])
     }
 
-    /// One line: JSON escapes the newlines inside text. Everything passed here was parsed from JSON or built from it, so it cannot fail.
+    /// One line: JSON escapes the newlines inside text. Everything passed here is built from JSON values, or parsed from a request that was checked to be writable, so it cannot fail.
     private static func json(_ object: [String: Any]) -> String {
         let data = try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys, .withoutEscapingSlashes])
         return String(decoding: data, as: UTF8.self)
