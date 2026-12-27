@@ -30,8 +30,7 @@ A to-do column that lives behind the right edge of the screen. Hover the edge, c
 
 | Pointer | Closes after |
 |---|---|
-| Flung out (2,200 pt/s or faster) and more than 20 pt outside | 0.02 s |
-| More than 20 pt outside | 0.12 s |
+| More than 20 pt outside | 0.08 s |
 | Within 20 pt of the border | 0.4 s, reversible |
 | Button held, or a menu open | does not close |
 
@@ -39,7 +38,9 @@ A to-do column that lives behind the right edge of the screen. Hover the edge, c
 - Unsent text survives closing. Esc closes. Opening doto again from Spotlight shows the panel until the pointer has been in and out.
 - The window never moves; its content slides inside it. Moving the window would show it on the neighbouring display.
 
-- The slide out starts at a speed taken from the pointer's, capped so the panel glides instead of vanishing. A fast exit used to wait 0.2 s and then snap away in 0.16 s, whatever the speed.
+- The panel always leaves the same way: from rest, solid, out of sight in about 0.4 s, whatever the pointer's speed. Taking the pointer's speed was tried and read as vanishing.
+- **Height.** The panel is at least 420 pt tall, a little more than its width, and grows with its rows until it fills the screen less a margin. Then the list scrolls. Its top stays put while it grows, until the bottom runs out of room. If it shrinks from under the pointer, that does not count as leaving.
+- The window is always as tall as the screen allows, and only the panel inside it changes. Clicks outside the panel pass through.
 - The panel grows from the height of the ring that opened it, and shrinks back to it. Turning back mid-slide reverses it from where it is.
 
 **Tasks.** Click to edit and see comments. Check: the row stays struck for 1.1 s (click again to undo), then leaves for History. Drag to reorder. Pasting several lines makes several tasks.

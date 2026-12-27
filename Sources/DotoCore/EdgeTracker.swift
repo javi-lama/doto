@@ -19,9 +19,20 @@ public struct EdgeTracker: Sendable {
         /// False for a panel opened from Spotlight, until the pointer visits it.
         public var hasEntered: Bool
 
-        /// The panel plus the gap between it and the screen edge.
-        var hotArea: CGRect {
-            CGRect(x: panel.minX, y: panel.minY, width: display.frame.maxX - panel.minX, height: panel.height)
+        /// Where the pointer counts as inside: the panel, plus any space it gave up under the pointer by shrinking.
+        var reach: CGRect
+
+        init(display: Display, panel: CGRect, origin: CGFloat, hasEntered: Bool = false) {
+            (self.display, self.panel, self.origin, self.hasEntered) = (display, panel, origin, hasEntered)
+            reach = panel
+        }
+
+        /// The reach plus the gap between it and the screen edge.
+        var hotArea: CGRect { Self.toEdge(reach, of: display) }
+        var panelArea: CGRect { Self.toEdge(panel, of: display) }
+
+        private static func toEdge(_ rect: CGRect, of display: Display) -> CGRect {
+            CGRect(x: rect.minX, y: rect.minY, width: display.frame.maxX - rect.minX, height: rect.height)
         }
     }
 
@@ -42,13 +53,9 @@ public struct EdgeTracker: Sendable {
         static let ringReach: CGFloat = 20
         static let nearMargin: CGFloat = 20
         static let nearLinger = 0.4
-        static let farLinger = 0.12
-        /// Nobody flings the pointer out by accident, so waiting would only read as lag.
-        static let flingLinger = 0.02
-        static let flingSpeed: CGFloat = 2200
-        /// How far back to look when measuring speed.
-        static let speedWindow = 0.03
-        static let reopenWindow = 0.3
+        static let farLinger = 0.08
+        /// About as long as the panel stays in sight while it leaves.
+        static let reopenWindow = 0.5
         /// Timers may fire a hair early.
         static let slack = 0.001
     }
@@ -74,12 +81,10 @@ public struct EdgeTracker: Sendable {
         }
     }
 
-    /// How fast the pointer left the panel that is closing, in points per second. Zero when it was not the pointer.
-    public private(set) var exitSpeed: CGFloat = 0
+    /// The height the panel's content needs.
+    private var panelHeight = PanelGeometry.panelMinHeight
 
     private var point = CGPoint(x: -1, y: -1)
-    /// Recent positions, oldest first.
-    private var trail: [(point: CGPoint, at: TimeInterval)] = []
     private var pressOrigin: CGPoint?
     private var isMenuOpen = false
     private var armed: (edge: Edge, since: TimeInterval)?
@@ -97,10 +102,6 @@ public struct EdgeTracker: Sendable {
 
     public mutating func pointer(_ position: CGPoint, buttonDown: Bool = false, at now: TimeInterval) {
         point = position
-        // A resting pointer sends nothing, so the last position before a rest still held until just now.
-        if let last = trail.last, now - last.at > Tuning.speedWindow { trail = [(last.point, now - 0.016)] }
-        trail.removeAll { now - $0.at > Tuning.speedWindow }
-        trail.append((position, now))
         if !buttonDown {
             pressOrigin = nil
         } else if pressOrigin == nil {
@@ -115,13 +116,13 @@ public struct EdgeTracker: Sendable {
 
     public mutating func clickRing(at now: TimeInterval) {
         guard case .peeking(let peek) = phase else { return }
-        show(.open(Open(display: peek.display, panel: PanelGeometry.panelRect(on: peek.display, y: peek.y), origin: peek.y, hasEntered: false)))
+        show(.open(Open(display: peek.display, panel: PanelGeometry.panelRect(on: peek.display, y: peek.y, height: panelHeight), origin: peek.y)))
         update(at: now)
     }
 
     /// Opens the panel without the pointer, e.g. when doto is launched again from Spotlight.
     public mutating func summon(on display: Display, at now: TimeInterval) {
-        show(.open(Open(display: display, panel: PanelGeometry.panelRect(on: display, y: display.visible.midY), origin: display.visible.midY, hasEntered: false)))
+        show(.open(Open(display: display, panel: PanelGeometry.panelRect(on: display, y: display.visible.midY, height: panelHeight), origin: display.visible.midY)))
         update(at: now)
     }
 
@@ -133,9 +134,23 @@ public struct EdgeTracker: Sendable {
     }
 
     public mutating func dismiss() {
-        exitSpeed = 0
         hide()
         mustLeaveStrip = true
+    }
+
+    /// Call when the content's height changes, open or not.
+    public mutating func setPanelHeight(_ height: CGFloat, at now: TimeInterval) {
+        panelHeight = height
+        guard case .open(let open) = phase else { return }
+        phase = .open(fitted(open))
+        update(at: now)
+    }
+
+    private func fitted(_ open: Open) -> Open {
+        var next = open
+        next.panel = PanelGeometry.resized(open.panel, to: panelHeight, on: open.display)
+        next.reach = open.reach.union(next.panel)
+        return next
     }
 
     public mutating func setMenuOpen(_ open: Bool, at now: TimeInterval) {
@@ -170,7 +185,7 @@ public struct EdgeTracker: Sendable {
             if now - closed.at >= Tuning.reopenWindow {
                 justClosed = nil
             } else if pressOrigin == nil, closed.open.hotArea.contains(point) {
-                show(.open(closed.open))
+                show(.open(fitted(closed.open)))
                 return
             }
         }
@@ -217,12 +232,10 @@ public struct EdgeTracker: Sendable {
     private mutating func updateOpen(_ open: Open, at now: TimeInterval) {
         if open.hotArea.contains(point) {
             leftAt = nil
-            exitSpeed = 0
-            if !open.hasEntered {
-                var entered = open
-                entered.hasEntered = true
-                phase = .open(entered)
-            }
+            var inside = open
+            inside.hasEntered = true
+            if open.panelArea.contains(point) { inside.reach = open.panel }
+            if inside != open { phase = .open(inside) }
             return
         }
         if isMenuOpen {
@@ -235,16 +248,10 @@ public struct EdgeTracker: Sendable {
             return
         }
         guard open.hasEntered else { return }
-        exitSpeed = max(exitSpeed, speed)
         let isNear = open.hotArea.insetBy(dx: -Tuning.nearMargin, dy: -Tuning.nearMargin).contains(point)
-        if close(after: isNear ? Tuning.nearLinger : exitSpeed >= Tuning.flingSpeed ? Tuning.flingLinger : Tuning.farLinger, at: now) {
+        if close(after: isNear ? Tuning.nearLinger : Tuning.farLinger, at: now) {
             justClosed = (open, now)
         }
-    }
-
-    private var speed: CGFloat {
-        guard let first = trail.first, let last = trail.last, last.at - first.at >= 0.004 else { return 0 }
-        return hypot(last.point.x - first.point.x, last.point.y - first.point.y) / (last.at - first.at)
     }
 
     /// Hides once the pointer has been away for `linger`; until then, asks for a tick.

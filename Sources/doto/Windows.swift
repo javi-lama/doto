@@ -8,6 +8,9 @@ import SwiftUI
     var isShown = false
     /// Where on the panel's height its ring was, from 0 at the top. The panel grows from there and returns there.
     var origin = 0.5
+    /// The panel's place in its window, which is as tall as the screen allows so that it never has to resize.
+    var top: CGFloat = 0
+    var height = PanelGeometry.panelMinHeight
     /// Counts openings, so views can react to each one.
     var openings = 0
 }
@@ -78,11 +81,16 @@ class EdgeWindow: NSPanel {
         isWanted = false
         // Clicks go to whatever is underneath as soon as it starts to leave.
         ignoresMouseEvents = true
-        withAnimation(animation, completionCriteria: .logicallyComplete) {
-            stage.isShown = false
-        } completion: { [weak self] in
-            guard let self, !isWanted else { return }
-            orderOut(nil)
+        // Next turn: a window that has just been taken off a real screen and put back does not animate yet.
+        // The change would count as finished at once, and the panel would vanish instead of sliding out.
+        DispatchQueue.main.async { [self] in
+            guard !isWanted else { return }
+            withAnimation(animation, completionCriteria: .logicallyComplete) {
+                stage.isShown = false
+            } completion: { [weak self] in
+                guard let self, !isWanted else { return }
+                orderOut(nil)
+            }
         }
     }
 }
@@ -120,16 +128,25 @@ final class RingWindow: EdgeWindow {
     var action: () -> Void = {}
 }
 
+@MainActor final class HeightRelay {
+    var action: (CGFloat) -> Void = { _ in }
+}
+
 /// The task column.
 final class PanelWindow: EdgeWindow {
     /// Room for the shadow around the panel.
     static let bleed: CGFloat = 40
     var onDismiss: () -> Void = {}
+    /// Called with the height the content would like.
+    var onContentHeight: (CGFloat) -> Void = { _ in }
     private let model: AppModel
+    private var panel = CGRect.zero
 
     init(model: AppModel) {
         self.model = model
-        super.init(content: PanelView(model: model))
+        let height = HeightRelay()
+        super.init(content: PanelView(model: model, onContentHeight: { height.action($0) }))
+        height.action = { [weak self] in self?.onContentHeight($0) }
     }
 
     #if DEBUG
@@ -146,15 +163,37 @@ final class PanelWindow: EdgeWindow {
         model.panelWillOpen()
         stage.origin = min(max((panel.maxY - origin) / panel.height, 0), 1)
         alphaValue = 1
-        enter(frame(for: panel, on: display), with: Motion.open)
+        place(panel, on: display)
+        enter(frame(on: display), with: Motion.open)
         // Takes the keyboard without activating doto, so the user's app stays the active one.
         makeKey()
         stage.openings += 1
     }
 
+    /// Follows a panel whose content changed. Before the slide in there is nothing to see, so nothing to animate.
+    func resize(to panel: CGRect, on display: Display) {
+        guard stage.isShown else { return place(panel, on: display) }
+        withAnimation(Motion.layout) { place(panel, on: display) }
+    }
+
+    private func place(_ panel: CGRect, on display: Display) {
+        self.panel = panel
+        let top = PanelGeometry.panelArea(on: display).maxY - panel.maxY
+        if stage.top != top { stage.top = top }
+        if stage.height != panel.height { stage.height = panel.height }
+    }
+
+    /// The window is taller than the panel. Clicks above, below and beside the panel belong to whatever is there.
+    func pointerMoved(to point: CGPoint, isDown: Bool) {
+        guard isWanted, !isDown else { return }
+        let isOutside = !panel.contains(point)
+        if ignoresMouseEvents != isOutside { ignoresMouseEvents = isOutside }
+    }
+
     /// Draws the panel once, invisibly, so the first real opening is as quick as the rest.
     func warmUp(_ panel: CGRect, on display: Display) {
-        setFrame(frame(for: panel, on: display), display: true)
+        place(panel, on: display)
+        setFrame(frame(on: display), display: true)
         alphaValue = 0
         ignoresMouseEvents = true
         orderFrontRegardless()
@@ -164,18 +203,19 @@ final class PanelWindow: EdgeWindow {
         }
     }
 
-    private func frame(for panel: CGRect, on display: Display) -> CGRect {
-        CGRect(x: panel.minX - Self.bleed, y: panel.minY - Self.bleed, width: display.visible.maxX - panel.minX + Self.bleed, height: panel.height + 2 * Self.bleed)
+    private func frame(on display: Display) -> CGRect {
+        let area = PanelGeometry.panelArea(on: display)
+        return CGRect(x: area.minX - Self.bleed, y: area.minY - Self.bleed, width: display.visible.maxX - area.minX + Self.bleed, height: area.height + 2 * Self.bleed)
     }
 
-    func hide(speed: CGFloat = 0) {
+    func hide() {
         guard isWanted else { return }
         makeFirstResponder(nil)
         // Hand the keyboard back now, not when the slide ends: the next key belongs to the user's app.
         // A window gives it up only by leaving the screen, so leave and return without it.
         orderOut(nil)
         orderFrontRegardless()
-        leave(with: Motion.leaving(at: speed))
+        leave(with: Motion.leave)
         model.panelDidClose()
     }
 

@@ -51,6 +51,7 @@ private struct ProgressLine: View {
             Capsule().fill(Theme.spectrum).frame(width: area.size.width * value)
         }
         .frame(height: 3)
+        .addsToHeight()
         .padding(.horizontal, 18)
         .animation(Motion.layout, value: value)
         .accessibilityHidden(true)
@@ -72,6 +73,8 @@ private struct TaskList: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private static let spacing: CGFloat = 2
+    /// After adding, the list keeps to its end while the panel grows and the composer shrinks back.
+    @State private var followsEndUntil = Date.distantPast
     @State private var drag: Drag?
     @State private var frames: [UUID: CGRect] = [:]
     /// Tasks added a moment ago, each lit up briefly.
@@ -97,6 +100,10 @@ private struct TaskList: View {
                 .coordinateSpace(.named("list"))
                 .animation(Motion.layout, value: model.tasks.map(\.id))
             }
+            .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height - $0.containerSize.height } action: { _, hidden in
+                guard hidden > 0, followsEndUntil > .now else { return }
+                withAnimation(Motion.layout) { scroller.scrollTo(ScrollContent.id, anchor: .bottom) }
+            }
             // The panel can be closed from the keyboard in the middle of a drag.
             .onChange(of: model.isReordering) { if !model.isReordering { drag = nil } }
             .onChange(of: model.tasks.map(\.id)) { old, new in
@@ -104,7 +111,7 @@ private struct TaskList: View {
                 // Everything is new when the session changes, and then nothing is.
                 fresh = added.count < new.count || old.isEmpty ? Dictionary(uniqueKeysWithValues: added.enumerated().map { ($1, $0) }) : [:]
                 guard new.count > old.count, let last = new.last, !old.contains(last) else { return }
-                withAnimation(Motion.layout) { scroller.scrollTo(last, anchor: .bottom) }
+                followsEndUntil = .now + 0.8
             }
         }
     }

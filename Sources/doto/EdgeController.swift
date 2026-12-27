@@ -24,6 +24,7 @@ import DotoCore
 
     func start() {
         ring.onClick = { [weak self] in self?.update { $0.clickRing(at: $1) } }
+        panel.onContentHeight = { [weak self] height in self?.update { $0.setPanelHeight(height, at: $1) } }
         panel.onDismiss = { [weak self] in self?.update { tracker, _ in tracker.dismiss() } }
 
         // Mouse events need no permission. Global covers other apps' windows, local covers ours.
@@ -59,7 +60,7 @@ import DotoCore
         DebugDriver.attach(to: self)
         #endif
         let display = displayWithPointer()
-        panel.warmUp(PanelGeometry.panelRect(on: display, y: display.visible.midY), on: display)
+        panel.warmUp(PanelGeometry.panelRect(on: display, y: display.visible.midY, height: PanelGeometry.panelMinHeight), on: display)
         update { $0.greet(on: display, for: 2.5, at: $1) }
     }
 
@@ -80,6 +81,7 @@ import DotoCore
         if let fakePointer { (position, isDown) = fakePointer }
         #endif
         update { $0.pointer(position, buttonDown: isDown, at: $1) }
+        panel.pointerMoved(to: position, isDown: isDown)
     }
 
     #if DEBUG
@@ -110,13 +112,16 @@ import DotoCore
         switch phase {
         case .hidden:
             ring.hide()
-            panel.hide(speed: tracker.exitSpeed)
+            panel.hide()
         case .peeking(let peek):
             panel.hide()
             ring.show(PanelGeometry.ringRect(on: peek.display, y: peek.y), on: peek.display)
         case .open(let open):
             ring.hide()
-            if case .open(let previous) = before, previous.panel == open.panel { break }
+            if case .open(let previous) = before, previous.display == open.display {
+                if previous.panel != open.panel { panel.resize(to: open.panel, on: open.display) }
+                break
+            }
             panel.show(open.panel, on: open.display, from: open.origin)
         }
         // While something is on screen, also check the pointer on a timer, in case an event never reaches us.

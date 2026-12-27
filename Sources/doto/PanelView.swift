@@ -8,6 +8,8 @@ enum Field: Hashable {
 /// The column: three screens side by side in depth, Sessions, then tasks, then History.
 struct PanelView: View {
     @Bindable var model: AppModel
+    let onContentHeight: (CGFloat) -> Void
+    @State private var heights: [AppModel.Screen: CGFloat] = [:]
     @Environment(Stage.self) private var stage
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -23,7 +25,8 @@ struct PanelView: View {
             screen(.history) { HistoryScreen(model: model) }
         }
         .overlay(alignment: .bottom) { ToastView(model: model) }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .frame(maxWidth: .infinity)
+        .frame(height: stage.height)
         .clipShape(shape)
         .background { if !isOpaque { Glow().clipShape(shape) } }
         .background(shape.fill(Theme.surface.opacity(isOpaque ? 1 : Palette.surfaceOpacity)))
@@ -32,11 +35,13 @@ struct PanelView: View {
         .shadow(color: .black.opacity(0.16), radius: 18, y: 8)
         .tint(Theme.accent)
         .scaleEffect(stage.isShown || reduceMotion ? 1 : 0.9, anchor: UnitPoint(x: 1, y: stage.origin))
-        .padding(.vertical, PanelWindow.bleed)
+        .padding(.top, PanelWindow.bleed + stage.top)
+        .frame(maxHeight: .infinity, alignment: .top)
         .padding(.leading, PanelWindow.bleed)
         .padding(.trailing, PanelGeometry.panelMargin)
         .offset(x: stage.isShown || reduceMotion ? 0 : PanelGeometry.panelWidth + PanelGeometry.panelMargin + PanelWindow.bleed)
         .opacity(stage.isShown || !reduceMotion ? 1 : 0)
+        .onChange(of: heights[model.screen], initial: true) { _, height in if let height { onContentHeight(height) } }
         .onChange(of: stage.openings) { placeCursor() }
         .onChange(of: model.screen) { placeCursor() }
         .onChange(of: focus) { old, new in
@@ -63,6 +68,7 @@ struct PanelView: View {
     private func screen(_ screen: AppModel.Screen, @ViewBuilder content: () -> some View) -> some View {
         let distance = screen.depth - model.screen.depth
         return content()
+            .onPreferenceChange(ContentHeight.self) { height in MainActor.assumeIsolated { heights[screen] = height } }
             .offset(x: reduceMotion ? 0 : CGFloat(distance.signum()) * 56)
             .opacity(distance == 0 ? 1 : 0)
             .disabled(distance != 0)
@@ -93,6 +99,18 @@ private extension AppModel.Screen {
     }
 }
 
+/// The height a screen needs to show everything: its header, all its rows and its composer, added up.
+private struct ContentHeight: PreferenceKey {
+    static let defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value += nextValue() }
+}
+
+extension View {
+    func addsToHeight() -> some View {
+        background { GeometryReader { Color.clear.preference(key: ContentHeight.self, value: $0.size.height) } }
+    }
+}
+
 struct Header<Trailing: View>: View {
     let title: String
     var back: (label: String, action: () -> Void)?
@@ -114,8 +132,12 @@ struct Header<Trailing: View>: View {
         }
         .padding(.horizontal, 10)
         .frame(height: 52)
+        .addsToHeight()
     }
 }
+
+/// Names a list's whole content, margins included, for scrolling to its end.
+enum ScrollContent { static let id = "content" }
 
 /// Content fades out under the header and composer instead of meeting a line.
 struct FadingScroll<Content: View>: View {
@@ -126,8 +148,10 @@ struct FadingScroll<Content: View>: View {
             content
                 .padding(.horizontal, 8)
                 .padding(.vertical, 10)
+                .addsToHeight()
+                .id(ScrollContent.id)
         }
-        .scrollIndicators(.never)
+        .scrollBounceBehavior(.basedOnSize)
         .mask {
             VStack(spacing: 0) {
                 LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: 12)
@@ -202,6 +226,7 @@ struct Composer: View {
         .contentShape(Rectangle())
         .onTapGesture { focus.wrappedValue = .composer }
         .padding(8)
+        .addsToHeight()
     }
 
     /// Screens that are off stage must not claim the shared focus value.

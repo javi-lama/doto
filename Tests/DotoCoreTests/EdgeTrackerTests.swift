@@ -32,29 +32,45 @@ private func isOpen(_ t: EdgeTracker) -> Bool { if case .open = t.phase { true }
         for display in [external, laptop] {
             for y in stride(from: display.frame.minY - 50, through: display.frame.maxY + 50, by: 7) {
                 let ring = PanelGeometry.ringRect(on: display, y: y)
-                let panel = PanelGeometry.panelRect(on: display, y: ring.midY)
-                #expect(ring.width == 44 && panel.contains(ring), "y=\(y) on display \(display.id)")
-                #expect(display.visible.contains(panel), "y=\(y) on display \(display.id)")
+                for height: CGFloat in [0, 420, 700, 5000] {
+                    let panel = PanelGeometry.panelRect(on: display, y: ring.midY, height: height)
+                    #expect(ring.width == 44 && panel.contains(ring), "y=\(y) on display \(display.id), height \(height)")
+                    #expect(display.visible.contains(panel), "y=\(y) on display \(display.id), height \(height)")
+                }
             }
         }
     }
 
-    @Test func panelIsCentredUnlessTheRingPullsIt() {
-        let centred = PanelGeometry.panelRect(on: external, y: external.visible.midY)
-        #expect(centred.midY == external.visible.midY)
-        #expect(centred.height == 860)
-        #expect(PanelGeometry.panelRect(on: external, y: external.visible.midY + 200) == centred)
-        #expect(PanelGeometry.panelRect(on: external, y: 1300).midY > centred.midY)
+    @Test func aShortPanelIsALittleTallerThanASquareAndCentredOnItsRing() {
+        let panel = PanelGeometry.panelRect(on: external, y: 700, height: 100)
+        #expect(panel.height == 420)
+        #expect((1.05...1.25).contains(panel.height / panel.width))
+        #expect(panel.midY == 700)
     }
 
-    @Test func panelShrinksToFitAShortDisplay() {
-        let small = Display(id: 9, frame: CGRect(x: 0, y: 0, width: 1280, height: 720), visible: CGRect(x: 0, y: 0, width: 1280, height: 690))
-        #expect(PanelGeometry.panelRect(on: small, y: 300).height == CGFloat(666))
+    @Test func thePanelIsAsTallAsItsContentUntilTheScreenEnds() {
+        #expect(PanelGeometry.panelRect(on: external, y: 700, height: 640).height == 640)
+        // 1349 visible, less a margin above and below.
+        #expect(PanelGeometry.panelRect(on: external, y: 700, height: 9000).height == 1325)
+        let tiny = Display(id: 9, frame: CGRect(x: 0, y: 0, width: 800, height: 400), visible: CGRect(x: 0, y: 0, width: 800, height: 370))
+        #expect(PanelGeometry.panelRect(on: tiny, y: 200, height: 100).height == 346)
+    }
+
+    /// The header and the first tasks must not move while the list grows.
+    @Test func growingKeepsTheTopStillUntilTheBottomRunsOut() {
+        let start = PanelGeometry.panelRect(on: laptop, y: 600, height: 420)
+        let grown = PanelGeometry.resized(start, to: 600, on: laptop)
+        #expect(grown.maxY == start.maxY && grown.height == 600)
+        let tall = PanelGeometry.resized(grown, to: 900, on: laptop)
+        #expect(tall.minY == 12 && tall.height == 900)
+        #expect(tall.maxY > start.maxY)
+        let back = PanelGeometry.resized(tall, to: 420, on: laptop)
+        #expect(back.maxY == tall.maxY)
     }
 
     @Test func aDockOnTheRightIsNotCovered() {
         let docked = Display(id: 9, frame: CGRect(x: 0, y: 0, width: 1512, height: 982), visible: CGRect(x: 0, y: 0, width: 1432, height: 950))
-        #expect(PanelGeometry.panelRect(on: docked, y: 400).maxX == CGFloat(1420))
+        #expect(PanelGeometry.panelRect(on: docked, y: 400, height: 420).maxX == CGFloat(1420))
     }
 
     @Test func theLastPointsBesideTheEdgeStayFreeForScrollBars() {
@@ -161,7 +177,7 @@ private func isOpen(_ t: EdgeTracker) -> Bool { if case .open = t.phase { true }
     @Test func clickingTheRingOpensThePanelUnderThePointer() {
         let t = openTracker()
         guard case .open(let open) = t.phase else { Issue.record("not open"); return }
-        #expect(open.panel == PanelGeometry.panelRect(on: laptop, y: 500))
+        #expect(open.panel == PanelGeometry.panelRect(on: laptop, y: 500, height: 420))
     }
 
     @Test func clickingWithoutARingDoesNothing() {
@@ -172,18 +188,18 @@ private func isOpen(_ t: EdgeTracker) -> Bool { if case .open = t.phase { true }
 
     @Test func movingClearlyAwayClosesAlmostAtOnce() {
         var t = openTracker()
-        let left = PanelGeometry.panelRect(on: laptop, y: 500).minX
+        let left = PanelGeometry.panelRect(on: laptop, y: 500, height: 420).minX
         t.pointer(CGPoint(x: left + 5, y: 500), at: 1)
         t.pointer(CGPoint(x: left - 25, y: 500), at: 1.04)
         #expect(isOpen(t))
-        #expect(abs((t.deadline ?? 0) - 1.16) < 0.001)
-        t.tick(at: 1.16)
+        #expect(abs((t.deadline ?? 0) - 1.12) < 0.001)
+        t.tick(at: 1.12)
         #expect(t.phase == .hidden)
     }
 
     @Test func slippingJustOutsideIsForgiven() {
         var t = openTracker()
-        let left = PanelGeometry.panelRect(on: laptop, y: 500).minX
+        let left = PanelGeometry.panelRect(on: laptop, y: 500, height: 420).minX
         t.pointer(CGPoint(x: left - 10, y: 500), at: 1)
         t.tick(at: 1.3)
         #expect(isOpen(t))
@@ -354,9 +370,9 @@ struct SplitMix: RandomNumberGenerator {
     }
 }
 
-/// How the panel leaves depends on how the pointer left.
-@Suite struct ExitSpeedTests {
-    private let edge = PanelGeometry.panelRect(on: laptop, y: 500).minX
+/// The panel leaves the same way however fast the pointer did.
+@Suite struct ExitTests {
+    private let edge = PanelGeometry.panelRect(on: laptop, y: 500, height: 420).minX
 
     /// Moves left from inside the panel at `speed`, one sample every 16 ms, and reports when it closed.
     private func leave(at speed: CGFloat, from start: TimeInterval = 1) -> (tracker: EdgeTracker, delay: TimeInterval, closed: TimeInterval) {
@@ -377,18 +393,10 @@ struct SplitMix: RandomNumberGenerator {
         return (t, now - (left ?? now), now)
     }
 
-    @Test func aFlingClosesAlmostAtOnce() {
-        let fling = leave(at: 5000)
-        #expect(!isOpen(fling.tracker))
-        #expect(fling.delay <= 0.04)
-        #expect(abs(fling.tracker.exitSpeed - 5000) < 500)
-    }
-
-    @Test func aCalmExitStillGetsTheLongerPause() {
-        let calm = leave(at: 600)
-        #expect(!isOpen(calm.tracker))
-        #expect(calm.delay >= 0.12)
-        #expect(calm.tracker.exitSpeed < 1000)
+    @Test(arguments: [1500, 3000, 6000, 20000]) func theWaitIsTheSameAtAnySpeed(speed: CGFloat) {
+        let exit = leave(at: speed)
+        #expect(!isOpen(exit.tracker))
+        #expect((0.07...0.115).contains(exit.delay), "waited \(exit.delay)")
     }
 
     /// Overshooting the border by a few points is a slip, however fast it was.
@@ -410,26 +418,80 @@ struct SplitMix: RandomNumberGenerator {
         #expect(isOpen(t))
     }
 
-    /// A pointer that rested sends no events, so the first one after a rest must not look like a crawl or a leap.
-    @Test func restingBeforeAFlingDoesNotSlowIt() {
-        var t = openTracker()
-        t.pointer(CGPoint(x: edge + 60, y: 500), at: 1)
-        for (x, time) in [(edge + 20, 9.0), (edge - 60, 9.016), (edge - 140, 9.032)] { t.pointer(CGPoint(x: x, y: 500), at: time) }
-        t.tick(at: 9.06)
-        #expect(!isOpen(t))
-        #expect(t.exitSpeed > 4000)
-    }
-
-    @Test func escLeavesWithoutSpeed() {
-        let fling = leave(at: 5000)
-        var t = fling.tracker
-        t.pointer(CGPoint(x: edge + 50, y: 500), at: fling.closed + 0.1)
-        t.dismiss()
-        #expect(t.exitSpeed == 0)
-    }
-
     @Test func thePanelRemembersTheHeightOfItsRing() {
         guard case .open(let open) = openTracker().phase else { return #expect(Bool(false)) }
         #expect(open.origin == 500)
+    }
+}
+
+/// The panel follows its content while it is open.
+@Suite struct PanelHeightTests {
+    private func panel(_ t: EdgeTracker) -> CGRect {
+        guard case .open(let open) = t.phase else { return .null }
+        return open.panel
+    }
+
+    @Test func itOpensAtTheHeightItsContentNeeds() {
+        var t = tracker()
+        t.setPanelHeight(700, at: 0)
+        t.pointer(wall, at: 1)
+        t.tick(at: 1.06)
+        t.clickRing(at: 1.1)
+        #expect(panel(t).height == 700)
+    }
+
+    @Test func itGrowsWhileOpen() {
+        var t = openTracker()
+        let top = panel(t).maxY
+        t.setPanelHeight(600, at: 1)
+        #expect(panel(t).height == 600 && panel(t).maxY == top)
+    }
+
+    /// Checking the last task shortens the panel from under the pointer. That is not leaving.
+    @Test func itDoesNotCloseWhenItShrinksAwayFromThePointer() {
+        var t = openTracker()
+        t.setPanelHeight(700, at: 1)
+        let low = CGPoint(x: 3900, y: panel(t).minY + 20)
+        t.pointer(low, at: 1.1)
+        t.setPanelHeight(420, at: 1.2)
+        #expect(!panel(t).contains(low))
+        t.tick(at: 5)
+        t.pointer(CGPoint(x: low.x + 3, y: low.y), at: 6)
+        t.tick(at: 9)
+        #expect(isOpen(t))
+        // Once back inside, the space it gave up is outside again.
+        t.pointer(CGPoint(x: 3900, y: panel(t).midY), at: 10)
+        t.pointer(low, at: 11)
+        t.tick(at: 11.5)
+        #expect(!isOpen(t))
+    }
+
+    @Test func aResizeWhileHiddenOnlyCountsNextTime() {
+        var t = tracker()
+        t.setPanelHeight(800, at: 0)
+        #expect(t.phase == .hidden)
+    }
+
+    /// The slide lasts about half a second, and the panel can be caught for as long as it is in sight.
+    @Test func itCanBeCaughtThroughoutTheSlide() {
+        var t = openTracker()
+        t.pointer(CGPoint(x: 4000, y: 500), at: 1)
+        t.pointer(middle, at: 2)
+        t.tick(at: 2.2)
+        #expect(!isOpen(t))
+        t.pointer(CGPoint(x: 4000, y: 500), at: 2.65)
+        #expect(isOpen(t))
+    }
+
+    /// Leaving saves a half-edited title, which can change the height on the way out.
+    @Test func caughtAgainItHasItsNewHeight() {
+        var t = openTracker()
+        t.pointer(CGPoint(x: 4000, y: 500), at: 1)
+        t.pointer(middle, at: 2)
+        t.tick(at: 2.2)
+        t.setPanelHeight(700, at: 2.25)
+        #expect(!isOpen(t))
+        t.pointer(CGPoint(x: 4000, y: 500), at: 2.3)
+        #expect(panel(t).height == 700)
     }
 }

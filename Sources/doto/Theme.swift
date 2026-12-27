@@ -40,11 +40,8 @@ enum Theme {
 enum Motion {
     static let open = Animation.spring(response: 0.34, dampingFraction: 1)
     static let close = Animation.spring(response: 0.3, dampingFraction: 1)
-    /// A pointer that left fast takes the panel with it: the slide starts at speed instead of from rest,
-    /// and spends its time settling. The speed is capped, or the panel would simply vanish.
-    static func leaving(at speed: CGFloat) -> Animation {
-        speed < 600 ? close : .interpolatingSpring(duration: 0.5, bounce: 0, initialVelocity: min(speed / 900, 4))
-    }
+    /// The panel always leaves from rest and at its own pace. Lending it the pointer's speed made it vanish.
+    static let leave = Animation.spring(response: 0.75, dampingFraction: 1)
     /// For small marks that answer a click.
     static let pop = Animation.spring(response: 0.3, dampingFraction: 0.6)
     static let ring = Animation.spring(response: 0.32, dampingFraction: 0.74)
