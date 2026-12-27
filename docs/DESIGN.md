@@ -77,6 +77,27 @@ Changes from the Stitch draft, and why:
 
 Not animated on purpose: typing, switching rows while editing, scrolling, and anything that loops. Reduce Motion swaps slides for fades and drops the dots, turns and shakes.
 
+## Claude
+
+Claude plans sessions through `doto-mcp`, a program inside `doto.app` that the Claude app and Claude Code start when needed. It talks over stdin and stdout and has no network code. `scripts/connect-claude.sh` adds it to the Claude app. Claude Duet cannot use it: `scripts/duet-skill.sh` packs the rules as a skill, and you paste the tasks.
+
+| Tool | Does |
+|---|---|
+| `start_export` | Returns your rules and the names of your sessions |
+| `read_session` | Returns one session: open tasks with comments, the last 50 checked titles, and a revision code |
+| `create_session` | Makes a session with 1 to 20 tasks |
+| `update_session` | Saves the new order of a session, with new and reworded tasks |
+
+The connector enforces three things, whatever Claude asks:
+
+- **Nothing goes missing.** Every open task must be in the new order, once. No tool checks off or deletes a task, or changes a comment.
+- **Your changes win.** If you added, checked, deleted, moved or reworded a task since Claude read the session, nothing is saved.
+- **Old wording is kept.** A reworded task gets the comment "Was: …".
+
+Waiting for your yes before saving is a rule Claude follows, from `instructions.md` in the data folder. doto does not enforce it.
+
+Claude sees what it needs to plan: the rules, all session names, and the sessions it reads. Keep patient data out of those.
+
 ## Code
 
 | Part | Job |
@@ -86,6 +107,12 @@ Not animated on purpose: typing, switching rows while editing, scrolling, and an
 | `DotoCore/PanelGeometry` | Where the ring and panel go on a display |
 | `DotoCore/Store` | SQLite: WAL, foreign keys, versioned migrations |
 | `DotoCore/AppModel` | State and actions the views use |
+| `DotoCore/DataFolder` | Where the data is, for the app and the connector |
+| `DotoCore/SessionPlan` | Types, limits and errors for a planned session |
+| `DotoCore/Store+Plan` | Read, create and update a session, each in one transaction |
+| `DotoCore/Rules` | The default rules, and loading your file |
+| `DotoCore/Connector` | One request line in, one reply line out |
+| `doto-mcp/` | stdin to `Connector` to stdout |
 | `doto/` | Windows, views, pointer monitor |
 
 Data: `~/Library/Application Support/doto/doto.sqlite`, on this Mac only. `DOTO_DATA_DIR` overrides it for testing.

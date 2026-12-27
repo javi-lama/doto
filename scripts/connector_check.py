@@ -1,10 +1,13 @@
 """Checks the real doto-mcp the way Claude runs it: one process, one JSON message per line.
+Also checks the two set-up scripts, connect-claude.sh and duet-skill.sh.
 
 Run by scripts/connector.sh with the path to doto-mcp. All data is in a temporary folder.
 """
-import json, os, random, shutil, sqlite3, subprocess, sys, tempfile, threading, time
+import json, os, random, shutil, sqlite3, subprocess, sys, tempfile, threading, time, zipfile
 
 mcp = os.path.abspath(sys.argv[1])
+scripts = os.path.dirname(os.path.abspath(__file__))
+installed = "/Applications/doto.app/Contents/MacOS/doto-mcp"
 failures = 0
 unclean = []  # What any process did wrong on stdout, stderr or exit, for the last check.
 running = []  # Every process started here, so that none is left behind.
@@ -320,6 +323,126 @@ def check_change_in_app(folder):
           refused and text == outdated and unchanged, "refused %s, unchanged %s, %s" % (refused, unchanged, str(text)[:200]))
 
 
+def script(name, folder, **variables):
+    """Runs one of the set-up scripts. HOME is in the temporary folder, so even a script that
+    ignored its test variables would not find the real settings."""
+    return subprocess.run(["/bin/zsh", os.path.join(scripts, name)], env=dict(os.environ, HOME=folder, **variables),
+                          stdin=subprocess.DEVNULL, capture_output=True, timeout=30)
+
+
+def pretty(settings):
+    """Settings as the Claude app writes them: 2 spaces, non-ASCII as it is, no final newline."""
+    return json.dumps(settings, indent=2, ensure_ascii=False).encode()
+
+
+def read(path):
+    """A file's bytes, or None if it is not there."""
+    if not os.path.exists(path):
+        return None
+    with open(path, "rb") as file:
+        return file.read()
+
+
+def connect(folder, case, original, mode=0o600, backup=None):
+    """Runs connect-claude.sh on a made-up settings file, and returns what is left beside it."""
+    home = os.path.join(folder, case)
+    path = os.path.join(home, "Claude", "claude_desktop_config.json")
+    os.makedirs(home)
+    if original is not None:
+        os.mkdir(os.path.dirname(path))
+        for name, data in ((path, original), (path + ".before-doto", backup)):
+            if data is not None:
+                with open(name, "wb") as file:
+                    file.write(data)
+                os.chmod(name, mode)
+    ran = script("connect-claude.sh", home, DOTO_CLAUDE_CONFIG=path)
+    directory = os.path.dirname(path)
+    return {
+        "exit": ran.returncode, "out": ran.stdout.decode(), "err": ran.stderr.decode(),
+        "file": read(path), "backup": read(path + ".before-doto"),
+        "mode": os.stat(path).st_mode & 0o777 if os.path.exists(path) else None,
+        "files": sorted(os.listdir(directory)) if os.path.isdir(directory) else [],
+    }
+
+
+def check_connect(folder):
+    entry = {"command": installed}
+    both = ["claude_desktop_config.json", "claude_desktop_config.json.before-doto"]
+    settings = {"coworkUserFilesPath": "/Users/José/Claude", "mcpServers": {"other": {"command": "é", "args": ["-x"]}},
+                "preferences": {"z": True, "a": [1, 2.5, None, "señal"]}}
+    expected = json.loads(pretty(settings))
+    expected["mcpServers"]["doto"] = entry
+
+    found = connect(folder, "others", pretty(settings))
+    command = "claude mcp add --scope user doto -- " + installed
+    check("connecting Claude changes only mcpServers.doto, keeps permissions 600 and backs up",
+          found["exit"] == 0 and found["file"] == pretty(expected) and found["mode"] == 0o600
+          and found["backup"] == pretty(settings) and found["files"] == both and command in found["out"], found)
+
+    # A new file is 600 by itself, so only other permissions show that they are copied.
+    old = {"mcpServers": {"doto": {"command": "/old/doto-mcp", "env": {"A": "b"}}}, "last": 1}
+    new = {"mcpServers": {"doto": {"command": installed, "env": {"A": "b"}}}, "last": 1}
+    found = connect(folder, "moved", pretty(old) + b"\n", mode=0o640)
+    check("an old doto entry: only its command changes, and permissions 640 are kept",
+          found["exit"] == 0 and found["file"] == pretty(new) + b"\n" and found["mode"] == 0o640
+          and found["backup"] == pretty(old) + b"\n", found)
+
+    # Indented unlike the script writes, so that writing it again would show.
+    connected = json.dumps({"mcpServers": {"doto": entry}}, indent=4).encode()
+    found = connect(folder, "connected", connected, backup=b"an earlier backup")
+    check("already connected: says so, and leaves the file and the backup alone",
+          found["exit"] == 0 and "already connected" in found["out"] and found["file"] == connected
+          and found["backup"] == b"an earlier backup" and found["files"] == both, found)
+
+    found = connect(folder, "missing", None)
+    check("no settings file: one is made with only the doto entry, for the user alone",
+          found["exit"] == 0 and found["file"] == pretty({"mcpServers": {"doto": entry}}) and found["mode"] == 0o600
+          and found["files"] == both[:1], found)
+
+    wrong = []
+    for case, bad in (("broken", b'{"a": 1,'), ("list", pretty({"mcpServers": ["doto"]}))):
+        found = connect(folder, case, bad)
+        if not (found["exit"] == 1 and found["file"] == bad and found["files"] == both[:1]
+                and "Nothing was changed." in found["err"]):
+            wrong.append("%s: %s" % (case, found))
+    check("broken JSON, or mcpServers as a list: exit 1 and nothing changed", not wrong, wrong)
+
+
+def check_duet(folder):
+    out = os.path.join(folder, "out")
+    variables = {"DOTO_DATA_DIR": folder, "DOTO_OUT": out, "DOTO_MCP": mcp}
+    first = script("duet-skill.sh", folder, **variables)
+    edited = "# Mis reglas\n\n- Máximo 3 tareas, sin “relleno”.\n".encode()
+    with open(os.path.join(folder, "instructions.md"), "wb") as file:
+        file.write(edited)
+    second = script("duet-skill.sh", folder, **variables)
+
+    front = ("---\nname: doto-tasks\ndescription: Use when the user asks for tasks for doto, their to-do app, "
+             "or to break work into small steps they can tick off.\n---\n").encode()
+    rules = subprocess.run([mcp, "--rules"], env=dict(os.environ, DOTO_DATA_DIR=folder), capture_output=True, timeout=10)
+    names, skill = [], None
+    if os.path.exists(os.path.join(out, "doto-tasks.zip")):
+        with zipfile.ZipFile(os.path.join(out, "doto-tasks.zip")) as archive:
+            names = archive.namelist()
+            skill = archive.read(names[-1])
+    check("the Duet skill is one file: its front matter, then the rules as they are now",
+          first.returncode == second.returncode == 0 and rules.stdout == edited
+          and names == ["doto-tasks/SKILL.md"] and skill == front + rules.stdout,
+          (first.returncode, first.stderr, second.returncode, second.stderr, names, skill))
+
+    without = script("duet-skill.sh", folder, **dict(variables, DOTO_MCP=os.path.join(folder, "none"),
+                                                     DOTO_OUT=os.path.join(folder, "no-out")))
+    check("the Duet skill without the connector: says to install, and writes nothing",
+          without.returncode == 1 and b"Run ./scripts/install.sh first." in without.stderr
+          and not os.path.exists(os.path.join(folder, "no-out")), (without.returncode, without.stderr))
+
+    nowhere = os.path.join(folder, "no data")
+    ran = subprocess.run([mcp, "--rules"], env=dict(os.environ, DOTO_DATA_DIR=nowhere), capture_output=True, timeout=10)
+    check("--rules before doto was ever opened: exit 1, a message on stderr, nothing made",
+          ran.returncode == 1 and ran.stderr.strip() and not ran.stdout and not os.path.exists(nowhere),
+          (ran.returncode, ran.stdout[:100], ran.stderr))
+
+
 def check_output():
     check("only messages on stdout, nothing on stderr, gone within 1 second", not unclean,
           "%d problems. %s" % (len(unclean), "; ".join(unclean[:3])))
@@ -334,7 +457,8 @@ def main():
             template = os.path.join(work, "template")
             os.mkdir(template)
             make_data(template)
-            for test in (check_restart, check_race, check_change_in_app, check_killed_create, check_killed_update):
+            for test in (check_restart, check_race, check_change_in_app, check_killed_create, check_killed_update,
+                         check_connect, check_duet):
                 folder = os.path.join(work, test.__name__)
                 shutil.copytree(template, folder)
                 try:
