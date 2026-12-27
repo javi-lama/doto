@@ -16,7 +16,7 @@ A to-do column that lives behind the right edge of the screen. Hover the edge, c
 
 ## Behaviour
 
-**Edge.** A passive pointer monitor watches the right edge. No invisible window sits on the edge, so scroll bars keep working. No permission is needed.
+**Edge.** An invisible strip along the right edge tells doto when the pointer arrives. The strip ignores the mouse, so clicks and scroll bars under it keep working. No permission is needed. doto listens to every pointer move only from then until the panel is gone: macOS wakes a listening app for each move anywhere on screen, which used to cost about 2% of a CPU core whenever the Mac was in use.
 
 | Edge type | Trigger strip | Dwell |
 |---|---|---|
@@ -36,6 +36,7 @@ A to-do column that lives behind the right edge of the screen. Hover the edge, c
 
 - The keyboard goes back to your app the moment the panel starts to leave, not when it has gone.
 - Unsent text survives closing. Esc closes. Opening doto again from Spotlight shows the panel until the pointer has been in and out.
+- macOS plays the slides (Core Animation, from `DotoCore/Slide`), so doto draws nothing while they run. Sliding with SwiftUI laid out every row again on every frame.
 - The window never moves; its content slides inside it. Moving the window would show it on the neighbouring display.
 
 - The panel always leaves the same way: from rest, solid, out of sight in about 0.4 s, whatever the pointer's speed. Taking the pointer's speed was tried and read as vanishing.
@@ -80,7 +81,8 @@ Not animated on purpose: typing, switching rows while editing, scrolling, and an
 
 | Part | Job |
 |---|---|
-| `DotoCore/EdgeTracker` | Pure state machine: pointer + time in, phase out |
+| `DotoCore/EdgeTracker` | Pure state machine: pointer + time in, phase out. Also says when it needs every pointer move |
+| `DotoCore/Slide` | Pure spring: where the ring or panel is at any time |
 | `DotoCore/PanelGeometry` | Where the ring and panel go on a display |
 | `DotoCore/Store` | SQLite: WAL, foreign keys, versioned migrations |
 | `DotoCore/AppModel` | State and actions the views use |

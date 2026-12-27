@@ -79,8 +79,6 @@ private struct Tick: Shape {
 struct EdgeRing: View {
     let model: AppModel
     let click: ClickRelay
-    @Environment(Stage.self) private var stage
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var isHovered = false
 
     var body: some View {
@@ -95,13 +93,11 @@ struct EdgeRing: View {
         }
         .buttonStyle(PressStyle())
         .scaleEffect(isHovered ? 1.06 : 1)
-        .animation(Motion.ring, value: isHovered)
+        .animation(.spring(response: 0.32, dampingFraction: 0.74), value: isHovered)
         .onHover { isHovered = $0 }
         .contextMenu { AppMenuItems() }
         .accessibilityLabel("Open doto, \(session?.openCount ?? 0) tasks left")
         .padding(RingWindow.padding)
-        .offset(x: stage.isShown || reduceMotion ? 0 : PanelGeometry.ringSize + RingWindow.padding + PanelGeometry.ringInset)
-        .opacity(stage.isShown || !reduceMotion ? 1 : 0)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
     }
 }
