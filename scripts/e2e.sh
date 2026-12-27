@@ -27,6 +27,11 @@ menu() { drive "sleep 0.4; menu"; sleep 0.1; grep "^MENU" $work/log | tail -1 }
 panel() { drive "status now"; sleep 0.1; grep "^PANEL" $work/log | tail -1 }
 listening() { drive "status now"; sleep 0.1; grep "^LISTENING" $work/log | tail -1 }
 sql() { sqlite3 $db "$1" }
+claude() { # tool, arguments: asks doto-mcp as Claude does, prints what Claude would read
+  print -r -- '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"'$1'","arguments":'$2'}}' |
+    DOTO_DATA_DIR=$work/data $app/Contents/MacOS/doto-mcp | json 'd["result"]["content"][0]["text"]'
+}
+json() { /usr/bin/python3 -c "import json,sys; d=json.load(sys.stdin); print($1)" }
 open_panel="pointer 4071.5 -8500; sleep 0.3; pointer 4036 -8500; click 38 38; sleep 0.6"
 leave="pointer 3000 -8500; sleep 1"
 
@@ -103,6 +108,21 @@ check "it stops growing at the end of the screen" "$(panel)" "PANEL 0 926 of 926
 drive "pointer 3900 -8048; sleep 0.05"
 check "clicks beside the panel are not taken" "$(panel)" "PANEL 0 926 of 926 clicks=false"
 stop
+
+# Claude saves while doto runs. Starts from no tasks, so the rows are at known places.
+mv $work/data $work/before; mkdir $work/data; start; sleep 2.6
+drive "$open_panel; type objective; return; type Send to co-authors; return; sleep 0.5; $leave"
+session=$(claude start_export '{}' | json 'd["sessions"][0]["id"]')
+plan=$(claude read_session '{"session_id":"'$session'"}' | json 'json.dumps({"session_id": d["session"]["id"], "revision": d["revision"], "tasks": [{"title": "Open the template"}, {"id": d["open"][0]["id"], "title": "Write the objective"}, {"id": d["open"][1]["id"]}]})')
+claude update_session "$plan" >/dev/null
+drive "pointer 4071.5 -8500; sleep 0.3; speech"; sleep 0.1
+check "the ring counts what Claude added" "$(grep -o "Open doto, [0-9]* tasks left" $work/log | tail -1)" "Open doto, 3 tasks left"
+drive "pointer 4036 -8500; click 38 38; sleep 0.6; click 190 122; sleep 0.5"
+check "the panel shows Claude's new task first" "$(field)" "TEXT Open the template {17, 0}"
+drive "esc; sleep 0.4; click 190 160; sleep 0.5"
+check "and the reworded task second" "$(field)" "TEXT Write the objective {19, 0}"
+check "with the old words as a comment" "$(sql "SELECT c.body || ' on ' || t.title FROM comments c JOIN tasks t ON t.id = c.task_id")" "Was: objective on Write the objective"
+stop; rm -rf $work/data; mv $work/before $work/data
 
 # macOS neither scrolls nor cuts slides short on a display nobody can see, so these need the real one.
 # The panel appears for about four seconds, once you have paused.

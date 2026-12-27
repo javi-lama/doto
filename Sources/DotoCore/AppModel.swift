@@ -91,6 +91,9 @@ public struct Toast: Equatable, Sendable, Identifiable {
 
     // MARK: Panel
 
+    /// Claude may have saved tasks since the ring was last on screen.
+    public func ringWillShow() { reload() }
+
     public func panelWillOpen() {
         perform { try store.purgeDeleted(before: now().addingTimeInterval(-Self.keepDeleted)) }
         reload()

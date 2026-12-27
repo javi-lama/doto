@@ -35,6 +35,13 @@ import Testing
         #expect(model.tasks.isEmpty)
     }
 
+    @Test func theRingCountsTasksAddedByClaude() throws {
+        let claude = try Store(path: f.path, existing: true)
+        try claude.addTasks(["a", "b"], to: try #require(model.current).id)
+        model.ringWillShow()
+        #expect(model.current?.openCount == 2)
+    }
+
     @Test func aDeletedStarterSessionDoesNotComeBack() throws {
         model.deleteSession(try #require(model.current).id)
         let again = try relaunched()

@@ -150,6 +150,7 @@ import DotoCore
             panel.hide()
         case .peeking(let peek):
             panel.hide()
+            if case .hidden = before { model.ringWillShow() }
             ring.show(PanelGeometry.ringRect(on: peek.display, y: peek.y), on: peek.display)
         case .open(let open):
             ring.hide()
