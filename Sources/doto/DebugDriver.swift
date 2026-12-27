@@ -49,6 +49,7 @@ import SwiftUI
         let numbers = rest.split(separator: " ").compactMap { Double($0) }
         switch verb {
         case "pointer" where numbers.count >= 2:
+            print("POINTER", rest, ProcessInfo.processInfo.systemUptime); fflush(stdout)
             edge.fakePointer = (CGPoint(x: numbers[0], y: numbers[1]), rest.hasSuffix("down"))
             edge.readPointer()
         case "click" where numbers.count == 2:
@@ -90,6 +91,7 @@ import SwiftUI
             (window?.firstResponder as? NSTextView)?.insertText(rest.replacing("\\n", with: "\n"), replacementRange: NSRange(location: NSNotFound, length: 0))
         case "look": NSApp.appearance = NSAppearance(named: rest == "dark" ? .darkAqua : .aqua)
         case "shot": capture(to: rest)
+        case "film": film(into: rest)
         case "backdrop": showBackdrop(rest)
         case "keys":
             // Stands in for the next key press: which window would get it?
@@ -187,8 +189,20 @@ import SwiftUI
         backdrop = window
     }
 
+    /// Captures the panel about every 20 ms for 0.7 s, named by the time passed, to judge motion frame by frame.
+    private static func film(into folder: String) {
+        let start = ProcessInfo.processInfo.systemUptime
+        print("FILM", folder, start)
+        let timer = Timer(timeInterval: 0.02, repeats: true) { timer in
+            let time = ProcessInfo.processInfo.systemUptime - start
+            if time > 0.7 { return timer.invalidate() }
+            MainActor.assumeIsolated { capture(to: folder + String(format: "/%04.0f.png", time * 1000), isSmall: true) }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
     /// The Swift overlay no longer exposes this call, but capturing one's own windows still needs no permission.
-    private static func capture(to path: String) {
+    private static func capture(to path: String, isSmall: Bool = false) {
         typealias Capture = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
         guard let window, let symbol = dlsym(dlopen(nil, RTLD_NOW), "CGWindowListCreateImage") else { return }
         var (area, options, id) = (CGRect.null, CGWindowListOption.optionIncludingWindow, UInt32(window.windowNumber))
@@ -198,7 +212,7 @@ import SwiftUI
             options = [.optionIncludingWindow, .optionOnScreenAboveWindow]
             id = UInt32(backdrop.windowNumber)
         }
-        let image = unsafeBitCast(symbol, to: Capture.self)(area, options.rawValue, id, CGWindowImageOption.bestResolution.rawValue)
+        let image = unsafeBitCast(symbol, to: Capture.self)(area, options.rawValue, id, (isSmall ? CGWindowImageOption.nominalResolution : .bestResolution).rawValue)
         guard let image = image?.takeRetainedValue() else { return print("NO IMAGE") }
         try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: URL(filePath: path))
     }

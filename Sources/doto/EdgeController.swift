@@ -110,14 +110,14 @@ import DotoCore
         switch phase {
         case .hidden:
             ring.hide()
-            panel.hide()
+            panel.hide(speed: tracker.exitSpeed)
         case .peeking(let peek):
             panel.hide()
             ring.show(PanelGeometry.ringRect(on: peek.display, y: peek.y), on: peek.display)
         case .open(let open):
             ring.hide()
             if case .open(let previous) = before, previous.panel == open.panel { break }
-            panel.show(open.panel, on: open.display)
+            panel.show(open.panel, on: open.display, from: open.origin)
         }
         // While something is on screen, also check the pointer on a timer, in case an event never reaches us.
         if phase == .hidden {

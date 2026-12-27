@@ -172,11 +172,12 @@ private func isOpen(_ t: EdgeTracker) -> Bool { if case .open = t.phase { true }
 
     @Test func movingClearlyAwayClosesAlmostAtOnce() {
         var t = openTracker()
-        t.pointer(CGPoint(x: 4000, y: 500), at: 1)
-        t.pointer(middle, at: 2)
+        let left = PanelGeometry.panelRect(on: laptop, y: 500).minX
+        t.pointer(CGPoint(x: left + 5, y: 500), at: 1)
+        t.pointer(CGPoint(x: left - 25, y: 500), at: 1.04)
         #expect(isOpen(t))
-        #expect(t.deadline == 2.12)
-        t.tick(at: 2.12)
+        #expect(abs((t.deadline ?? 0) - 1.16) < 0.001)
+        t.tick(at: 1.16)
         #expect(t.phase == .hidden)
     }
 
@@ -350,5 +351,85 @@ struct SplitMix: RandomNumberGenerator {
         z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
         z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
         return z ^ (z >> 31)
+    }
+}
+
+/// How the panel leaves depends on how the pointer left.
+@Suite struct ExitSpeedTests {
+    private let edge = PanelGeometry.panelRect(on: laptop, y: 500).minX
+
+    /// Moves left from inside the panel at `speed`, one sample every 16 ms, and reports when it closed.
+    private func leave(at speed: CGFloat, from start: TimeInterval = 1) -> (tracker: EdgeTracker, delay: TimeInterval, closed: TimeInterval) {
+        var t = openTracker()
+        var (x, now, left) = (edge + 60, start, TimeInterval?.none)
+        t.pointer(CGPoint(x: x, y: 500), at: now - 0.5)
+        t.pointer(CGPoint(x: x, y: 500), at: now)
+        while isOpen(t), now < start + 3 {
+            now += 0.016
+            x -= speed * 0.016
+            if x < edge, left == nil { left = now }
+            if let deadline = t.deadline, deadline < now {
+                t.tick(at: deadline)
+                if !isOpen(t) { return (t, deadline - (left ?? now), deadline) }
+            }
+            t.pointer(CGPoint(x: x, y: 500), at: now)
+        }
+        return (t, now - (left ?? now), now)
+    }
+
+    @Test func aFlingClosesAlmostAtOnce() {
+        let fling = leave(at: 5000)
+        #expect(!isOpen(fling.tracker))
+        #expect(fling.delay <= 0.04)
+        #expect(abs(fling.tracker.exitSpeed - 5000) < 500)
+    }
+
+    @Test func aCalmExitStillGetsTheLongerPause() {
+        let calm = leave(at: 600)
+        #expect(!isOpen(calm.tracker))
+        #expect(calm.delay >= 0.12)
+        #expect(calm.tracker.exitSpeed < 1000)
+    }
+
+    /// Overshooting the border by a few points is a slip, however fast it was.
+    @Test func aFastSlipThatStopsBesideThePanelDoesNotClose() {
+        var t = openTracker()
+        t.pointer(CGPoint(x: edge + 80, y: 500), at: 1)
+        t.pointer(CGPoint(x: edge - 10, y: 500), at: 1.016)
+        t.pointer(CGPoint(x: edge - 10, y: 500), at: 1.2)
+        #expect(isOpen(t))
+        t.pointer(CGPoint(x: edge + 10, y: 500), at: 1.3)
+        t.tick(at: 5)
+        #expect(isOpen(t))
+    }
+
+    @Test func aFlingThatTurnsBackReopensThePanel() {
+        let fling = leave(at: 5000)
+        var t = fling.tracker
+        t.pointer(CGPoint(x: edge + 50, y: 500), at: fling.closed + 0.15)
+        #expect(isOpen(t))
+    }
+
+    /// A pointer that rested sends no events, so the first one after a rest must not look like a crawl or a leap.
+    @Test func restingBeforeAFlingDoesNotSlowIt() {
+        var t = openTracker()
+        t.pointer(CGPoint(x: edge + 60, y: 500), at: 1)
+        for (x, time) in [(edge + 20, 9.0), (edge - 60, 9.016), (edge - 140, 9.032)] { t.pointer(CGPoint(x: x, y: 500), at: time) }
+        t.tick(at: 9.06)
+        #expect(!isOpen(t))
+        #expect(t.exitSpeed > 4000)
+    }
+
+    @Test func escLeavesWithoutSpeed() {
+        let fling = leave(at: 5000)
+        var t = fling.tracker
+        t.pointer(CGPoint(x: edge + 50, y: 500), at: fling.closed + 0.1)
+        t.dismiss()
+        #expect(t.exitSpeed == 0)
+    }
+
+    @Test func thePanelRemembersTheHeightOfItsRing() {
+        guard case .open(let open) = openTracker().phase else { return #expect(Bool(false)) }
+        #expect(open.origin == 500)
     }
 }

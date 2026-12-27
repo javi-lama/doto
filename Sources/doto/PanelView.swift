@@ -25,11 +25,13 @@ struct PanelView: View {
         .overlay(alignment: .bottom) { ToastView(model: model) }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipShape(shape)
+        .background { if !isOpaque { Glow().clipShape(shape) } }
         .background(shape.fill(Theme.surface.opacity(isOpaque ? 1 : Palette.surfaceOpacity)))
         .glassEffect(.regular, in: shape)
         .overlay(shape.strokeBorder(Theme.ink.opacity(contrast == .increased ? 0.6 : 0.12), lineWidth: contrast == .increased ? 1 : 0.5))
         .shadow(color: .black.opacity(0.16), radius: 18, y: 8)
         .tint(Theme.accent)
+        .scaleEffect(stage.isShown || reduceMotion ? 1 : 0.9, anchor: UnitPoint(x: 1, y: stage.origin))
         .padding(.vertical, PanelWindow.bleed)
         .padding(.leading, PanelWindow.bleed)
         .padding(.trailing, PanelGeometry.panelMargin)
@@ -70,6 +72,17 @@ struct PanelView: View {
     }
 }
 
+/// Light blue and pink light in opposite corners. Still, and faint enough that text keeps its contrast.
+private struct Glow: View {
+    var body: some View {
+        ZStack {
+            RadialGradient(colors: [Theme.sky.opacity(Palette.glowOpacity), .clear], center: .topLeading, startRadius: 0, endRadius: 340)
+            RadialGradient(colors: [Theme.pink.opacity(Palette.glowOpacity), .clear], center: .bottomTrailing, startRadius: 0, endRadius: 380)
+        }
+        .accessibilityHidden(true)
+    }
+}
+
 private extension AppModel.Screen {
     var depth: Int {
         switch self {
@@ -88,7 +101,7 @@ struct Header<Trailing: View>: View {
     var body: some View {
         HStack(spacing: 4) {
             if let back {
-                IconButton(symbol: "chevron.left", label: back.label, action: back.action)
+                IconButton(symbol: "chevron.left", label: back.label, motion: .back, action: back.action)
             }
             Text(title)
                 .font(Theme.title)
@@ -134,41 +147,58 @@ struct Composer: View {
     let isActive: Bool
     let submit: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Turns the dashed ring a little further each time something is added.
+    @State private var sent = 0
+
     private var isEmpty: Bool { text.allSatisfy(\.isWhitespace) }
+    private var isFocused: Bool { isActive && focus.wrappedValue == .composer }
+
+    private func send() {
+        if !isEmpty { sent += 1 }
+        submit()
+        focus.wrappedValue = .composer
+    }
 
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
-            Ring(content: ring, isDashed: true)
+            Ring(content: ring)
+                .hidden()
+                .overlay {
+                    ComposerRing(content: ring, turn: reduceMotion ? 0 : Double(sent) * 90)
+                }
             field
                 .textFieldStyle(.plain)
                 .font(Theme.body)
                 .lineLimit(1...6)
                 .foregroundStyle(Theme.ink)
-                .onSubmit {
-                    submit()
-                    focus.wrappedValue = .composer
-                }
+                .onSubmit(send)
                 .padding(.vertical, 3)
-            Button {
-                submit()
-                focus.wrappedValue = .composer
-            } label: {
-                Image(systemName: "arrow.up")
-                    .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(Theme.onAccent)
-                    .frame(width: 22, height: 22)
-                    .background(Circle().fill(Theme.accent))
+            ZStack {
+                if !isEmpty {
+                    Button(action: send) {
+                        Image(systemName: "arrow.up")
+                            .font(.system(size: 11, weight: .bold))
+                            .foregroundStyle(Theme.onAccent)
+                            .frame(width: 22, height: 22)
+                            .background(Circle().fill(Theme.done))
+                    }
+                    .buttonStyle(PressStyle(scale: 0.86))
+                    .accessibilityLabel("Add")
+                    // Pops in when there is something to add, and leaves the way the task goes: up.
+                    .transition(.asymmetric(
+                        insertion: .scale(scale: 0.4).combined(with: .opacity),
+                        removal: .opacity.combined(with: .offset(y: reduceMotion ? 0 : -20)).combined(with: .scale(scale: 0.7))
+                    ))
+                }
             }
-            .buttonStyle(PressStyle())
-            .scaleEffect(isEmpty ? 0.5 : 1)
-            .opacity(isEmpty ? 0 : 1)
-            .allowsHitTesting(!isEmpty)
-            .accessibilityHidden(isEmpty)
-            .accessibilityLabel("Add")
-            .animation(Motion.press, value: isEmpty)
+            .frame(width: 22, height: 22)
+            .animation(Motion.pop, value: isEmpty)
         }
         .padding(10)
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.field))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.ink.opacity(isFocused ? 0 : 0.08), lineWidth: 1).allowsHitTesting(false))
+        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.spectrum, lineWidth: 1).opacity(isFocused ? 0.55 : 0).animation(Motion.hover, value: isFocused).allowsHitTesting(false))
         .contentShape(Rectangle())
         .onTapGesture { focus.wrappedValue = .composer }
         .padding(8)
@@ -178,6 +208,19 @@ struct Composer: View {
     @ViewBuilder private var field: some View {
         let field = TextField(prompt, text: $text, prompt: Text(""), axis: .vertical).prompt(prompt, isShown: text.isEmpty).accessibilityLabel(prompt)
         if isActive { field.focused(focus, equals: .composer) } else { field }
+    }
+}
+
+/// The number the next task will get, in a dashed ring that turns when one is added.
+private struct ComposerRing: View {
+    let content: Ring.Content
+    let turn: Double
+
+    var body: some View {
+        ZStack {
+            Ring(content: .blank, isDashed: true).rotationEffect(.degrees(turn)).animation(Motion.pop, value: turn)
+            Ring(content: content, hasOutline: false)
+        }
     }
 }
 
@@ -252,9 +295,18 @@ struct ToastView: View {
 struct EmptyNote: View {
     let title: String
     let detail: String
+    /// Finishing the list is rare enough to deserve a moment.
+    var celebrates = false
+    @State private var isDone = false
 
     var body: some View {
         VStack(spacing: 4) {
+            if celebrates {
+                Ring(content: .blank, size: 48, isDone: isDone, hasOutline: false)
+                    .padding(.bottom, 14)
+                    .accessibilityHidden(true)
+                    .task { withAnimation(Motion.layout) { isDone = true } }
+            }
             Text(title).font(Theme.body.weight(.medium)).foregroundStyle(Theme.ink)
             Text(detail).font(Theme.small).foregroundStyle(Theme.quiet)
         }

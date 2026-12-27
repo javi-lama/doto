@@ -6,6 +6,8 @@ import SwiftUI
 /// screen edge and clip their content, so nothing spills onto a display to the right.
 @MainActor @Observable final class Stage {
     var isShown = false
+    /// Where on the panel's height its ring was, from 0 at the top. The panel grows from there and returns there.
+    var origin = 0.5
     /// Counts openings, so views can react to each one.
     var openings = 0
 }
@@ -130,16 +132,19 @@ final class PanelWindow: EdgeWindow {
         super.init(content: PanelView(model: model))
     }
 
-    override var canBecomeKey: Bool { true }
-
     #if DEBUG
     /// A driven window behaves as if it had the keyboard, but never takes it from the person at the Mac.
+    /// A click would give it the keyboard too, so it must also refuse to become key.
+    override var canBecomeKey: Bool { !DebugDriver.isOn || DebugDriver.isOnScreen }
     override var isKeyWindow: Bool { DebugDriver.isOn && !DebugDriver.isOnScreen ? isVisible : super.isKeyWindow }
     override func makeKey() { if !DebugDriver.isOn || DebugDriver.isOnScreen { super.makeKey() } }
+    #else
+    override var canBecomeKey: Bool { true }
     #endif
 
-    func show(_ panel: CGRect, on display: Display) {
+    func show(_ panel: CGRect, on display: Display, from origin: CGFloat) {
         model.panelWillOpen()
+        stage.origin = min(max((panel.maxY - origin) / panel.height, 0), 1)
         alphaValue = 1
         enter(frame(for: panel, on: display), with: Motion.open)
         // Takes the keyboard without activating doto, so the user's app stays the active one.
@@ -163,14 +168,14 @@ final class PanelWindow: EdgeWindow {
         CGRect(x: panel.minX - Self.bleed, y: panel.minY - Self.bleed, width: display.visible.maxX - panel.minX + Self.bleed, height: panel.height + 2 * Self.bleed)
     }
 
-    func hide() {
+    func hide(speed: CGFloat = 0) {
         guard isWanted else { return }
         makeFirstResponder(nil)
         // Hand the keyboard back now, not when the slide ends: the next key belongs to the user's app.
         // A window gives it up only by leaving the screen, so leave and return without it.
         orderOut(nil)
         orderFrontRegardless()
-        leave(with: Motion.close)
+        leave(with: Motion.leaving(at: speed))
         model.panelDidClose()
     }
 

@@ -2,6 +2,7 @@
 # Drives the real app end to end and checks what reached the database. Takes about 40 seconds.
 # Runs on a fake display with throwaway data: your pointer, keyboard and tasks are not touched.
 # macOS keeps menus on a real screen, so three flash for a moment in a corner.
+# An open menu also takes the keyboard, so the script first waits until you have paused for 3 seconds.
 cd "${0:A:h}/.."
 ./scripts/build.sh --debug || exit 1
 work=$(mktemp -d); app=$PWD/dist/doto-dev.app; db=$work/data/doto.sqlite; failures=0
@@ -15,6 +16,13 @@ check() { # name, actual, expected
 }
 shown() { drive "status now"; sleep 0.1; tail -1 $work/log | grep -oE "(Ring|Panel)Window" | sort -u | tr '\n' ' ' | sed 's/ $//' }
 field() { drive "status now"; sleep 0.1; grep "^TEXT" $work/log | tail -1 }
+pause() {
+  for i in {1..240}; do
+    (( $(ioreg -c IOHIDSystem | awk '/HIDIdleTime/ {print $NF; exit}') >= 3000000000 )) && return
+    sleep 0.5
+  done
+  echo "You have been busy for two minutes. Run this again when the Mac is idle."; stop; exit 2
+}
 menu() { drive "sleep 0.4; menu"; sleep 0.1; grep "^MENU" $work/log | tail -1 }
 sql() { sqlite3 $db "$1" }
 open_panel="pointer 4071.5 -8500; sleep 0.3; pointer 4036 -8500; click 38 38; sleep 0.6"
@@ -51,7 +59,7 @@ check "dragging reorders" "$(sql "SELECT group_concat(title, '|') FROM (SELECT t
 drive "hover 190 122; sleep 0.3; click 360 122; sleep 0.5; type Ref. 35; return; sleep 0.4"
 check "commenting" "$(sql "SELECT c.body || ' on ' || t.title FROM comments c JOIN tasks t ON t.id = c.task_id")" "Ref. 35 on APEIM"
 
-drive "$leave; pointer 4071.5 -8500; sleep 0.3; pointer 4036 -8500; rpress 38 38"
+drive "$leave"; pause; drive "pointer 4071.5 -8500; sleep 0.3; pointer 4036 -8500; rpress 38 38"
 check "right-clicking the ring opens its menu" "$(menu)" "MENU Open at Login|-|Quit doto"
 drive "pointer 3000 -8500; sleep 0.8"
 check "the ring stays while its menu is open" "$(shown)" "RingWindow"
@@ -75,7 +83,7 @@ check "a new session has its own list" "$(sql "SELECT s.title || ': ' || t.title
 drive "click 388 66; sleep 0.5; click 384 141; sleep 0.5"
 check "recovering from History" "$(sql 'SELECT count(*) FROM tasks WHERE completed_at IS NOT NULL')" "0"
 
-drive "click 62 66; sleep 0.5; click 62 66; sleep 0.5; press 354 66; sleep 0.4; closemenu; sleep 0.4; click 190 141; sleep 0.5; status now"; sleep 0.1
+pause; drive "click 62 66; sleep 0.5; click 62 66; sleep 0.5; press 354 66; sleep 0.4; closemenu; sleep 0.4; click 190 141; sleep 0.5; status now"; sleep 0.1
 check "the first click after a menu counts" "$($work/drive "type marker; return; sleep 0.4"; sql "SELECT s.title FROM tasks t JOIN sessions s ON s.id = t.session_id WHERE t.title = 'marker'")" "My tasks"
 
 drive "type written just before the crash; return; sleep 0.05"

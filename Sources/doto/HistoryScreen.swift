@@ -3,6 +3,7 @@ import SwiftUI
 
 struct HistoryScreen: View {
     let model: AppModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 0) {
@@ -28,7 +29,7 @@ struct HistoryScreen: View {
                                 .padding(.top, day.id == model.history.first?.id ? 0 : 14)
                                 .padding(.bottom, 4)
                                 .accessibilityAddTraits(.isHeader)
-                            ForEach(day.entries) { HistoryRow(model: model, entry: $0) }
+                            ForEach(day.entries) { HistoryRow(model: model, entry: $0).transition(reduceMotion ? .opacity : .vanish) }
                         }
                     }
                 }
@@ -69,12 +70,12 @@ private struct HistoryRow: View {
             .padding(.vertical, 3)
             .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 0) {
-                IconButton(symbol: "trash", label: "Delete", size: 24, hoverColour: Theme.danger) {
+                IconButton(symbol: "trash", label: "Delete", size: 24, hoverColour: Theme.danger, motion: .shake) {
                     withAnimation(Motion.layout) { model.deleteFromHistory(entry.id) }
                 }
                 .opacity(isHovered ? 1 : 0)
                 // Always visible: recovering is what this screen is for.
-                IconButton(symbol: "arrow.uturn.backward", label: "Recover", size: 24, hoverColour: Theme.accent) { recover() }
+                IconButton(symbol: "arrow.uturn.backward", label: "Recover", size: 24, motion: .rewind) { recover() }
             }
         }
         .padding(.horizontal, 10)
