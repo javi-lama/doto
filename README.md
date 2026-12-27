@@ -6,7 +6,7 @@ A to-do column that lives behind the right edge of your Mac's screen.
 
 - **Hover** the right edge: a ring appears with the number of tasks left.
 - **Click** it: your tasks slide in. **Move away**: they slide back.
-- No Dock icon, no menu bar icon, no account, no network. Tasks stay on this Mac, unless you connect Claude, which then sees the sessions you plan with it.
+- No Dock icon, no menu bar icon, no account, no network. Tasks stay on this Mac unless you connect Claude, which then gets the names of all your sessions and the contents of those it reads.
 
 | To | Do |
 |---|---|
@@ -42,16 +42,31 @@ To connect it, once: install doto, then quit Claude. Run this from the Terminal 
 
 It adds doto to the Claude app's settings, backing them up first, and prints the command for Claude Code. Then open Claude.
 
+After updating doto with `./scripts/install.sh`, restart Claude if it is connected.
+
 | To | Say to Claude |
 |---|---|
 | Send a plan to doto | "Send this to doto." |
 | Plan around tasks you wrote | "Plan my Abstract session in doto." |
 
-Claude shows the whole session and waits for your yes before saving. That is a rule Claude follows, not something doto enforces. If the panel is open, the changes show after your next action in it.
+- Claude shows the whole session and waits for your yes before saving. That is a rule Claude follows, not something doto enforces. If Claude asks permission to use `create_session` or `update_session`, allow it once rather than always, so that you confirm each save.
+- If the panel is open, the changes show after you add or check a task, switch lists, or reopen it.
+- A new session is under ‹ Sessions, since the panel keeps showing the current one.
+- A reworded task keeps its old text as a "Was: …" comment.
 
 Your rules for planning are in `~/Library/Application Support/doto/instructions.md`, made the first time you use them. Edit the file; Claude reads it each time you send tasks.
 
 Claude sees your rules, the names of all your sessions and, for a session it reads, the open tasks, their comments and the last 50 checked titles. doto cannot recognise patient data: keep it out of session names and of any session you plan with Claude.
+
+### Disconnect
+
+For the Claude app, quit it, then remove `doto` from `mcpServers` in `~/Library/Application Support/Claude/claude_desktop_config.json`.
+
+For Claude Code:
+
+```bash
+claude mcp remove --scope user doto
+```
 
 ### Claude Duet
 

@@ -115,7 +115,7 @@ Claude sees what it needs to plan: the rules, all session names, and the session
 | `doto-mcp/` | stdin to `Connector` to stdout |
 | `doto/` | Windows, views, pointer monitor |
 
-Data: `~/Library/Application Support/doto/doto.sqlite`, on this Mac only. `DOTO_DATA_DIR` overrides it for testing.
+Data: `~/Library/Application Support/doto/doto.sqlite`. The file stays on this Mac; what Claude reads through the connector is sent to Claude. `DOTO_DATA_DIR` overrides it for testing.
 
 ## Proof required
 

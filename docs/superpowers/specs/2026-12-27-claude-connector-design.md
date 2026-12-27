@@ -1,6 +1,6 @@
 # Claude connector: design
 
-Status: approved by Javier on 2026-12-27. Nothing is built yet.
+Status: approved by Javier on 2026-12-27; built on feat/claude-connector, not yet installed.
 
 **Why:** Javier plans in Claude, then has to carry the steps into doto by hand. He also writes tasks in doto first and asks Claude to plan around them, so Claude must build on what is there, not repeat it.
 **Goal:** say "send this to doto" and get small, tickable tasks in the right session, fitted around the ones already there.
@@ -22,7 +22,7 @@ Abstract for the congress
 4. Send to co-authors                  yours, was 2nd
 ```
 
-4. Claude saves it. It is there the next time you open the panel. If the panel is already open, it shows after your next action in it. The number on the ring is right the next time the ring appears.
+4. Claude saves it. It is there the next time you open the panel. If the panel is already open, it shows after you add or check a task, switch lists, or reopen it. The number on the ring is right the next time the ring appears.
 
 **Claude Duet**
 1. You ask for a doto list.
@@ -71,6 +71,7 @@ Waiting for your yes in step 3 is a rule Claude follows, not something the conne
 
 Defaults:
 - Export only when asked. Show the whole session, marking each task yours, new, moved or reworded, and wait for a yes.
+- After saving, say which session the tasks went to.
 - Read the session first. Never add a task that an open or checked one already covers.
 - Keep the user's tasks. Move one only when the order of work needs it.
 - Reword one only when it is vague or too big, and keep its meaning. To split one, reword it as the first step and add the rest.
