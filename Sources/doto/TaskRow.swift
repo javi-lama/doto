@@ -6,6 +6,8 @@ struct TaskRow: View {
     let task: TaskItem
     let number: Int
     let isDragged: Bool
+    /// For a task just added, its place among those added with it.
+    var freshness: Int?
     var focus: FocusState<Field?>.Binding
     @State private var isHovered = false
     @State private var ringIsHovered = false
@@ -52,7 +54,7 @@ struct TaskRow: View {
         } else {
             Text(task.title)
                 .font(Theme.body)
-                .strikethrough(task.isDone, color: Theme.quiet)
+                .textRenderer(Strike(progress: task.isDone ? 1 : 0, colour: Theme.quiet))
                 .foregroundStyle(task.isDone ? Theme.quiet : Theme.ink)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -71,7 +73,7 @@ struct TaskRow: View {
 
     private var comments: some View {
         VStack(alignment: .leading, spacing: 8) {
-            ForEach(task.comments) { CommentRow(model: model, comment: $0, focus: focus) }
+            ForEach(task.comments) { CommentRow(model: model, comment: $0, focus: focus).transition(.opacity.combined(with: .offset(y: 8))) }
             TextField("Add a comment", text: commentDraft, prompt: Text(""), axis: .vertical)
                 .prompt("Add a comment", isShown: commentDraft.wrappedValue.isEmpty)
                 .textFieldStyle(.plain)
@@ -95,9 +97,9 @@ struct TaskRow: View {
     private var actions: some View {
         HStack(spacing: 0) {
             if !isExpanded {
-                IconButton(symbol: "text.bubble", label: "Comment", size: 24, hoverColour: Theme.accent) { comment() }
+                IconButton(symbol: "text.bubble", label: "Comment", size: 24, motion: .hop) { comment() }
             }
-            IconButton(symbol: "trash", label: "Delete", size: 24, hoverColour: Theme.danger) { remove() }
+            IconButton(symbol: "trash", label: "Delete", size: 24, hoverColour: Theme.danger, motion: .shake) { remove() }
         }
         .padding(2)
         .background(Capsule().fill(Theme.surface))
@@ -110,6 +112,7 @@ struct TaskRow: View {
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         return ZStack {
             if isDragged { shape.fill(Theme.surface).shadow(color: .black.opacity(0.16), radius: 10, y: 4) }
+            if let freshness { Flash(shape: shape, delay: Double(min(freshness, 8)) * 0.045) }
             shape.fill(isExpanded || isDragged ? Theme.wash : Theme.ink.opacity(isHovered && !task.isDone ? 0.04 : 0))
         }
     }
@@ -143,6 +146,19 @@ struct TaskRow: View {
 
     private func remove() {
         withAnimation(Motion.layout) { model.deleteTask(task.id) }
+    }
+}
+
+/// Lights a new row once in the three colours. Pasted lists light up row by row.
+private struct Flash<S: Shape>: View {
+    let shape: S
+    let delay: Double
+    @State private var isOver = false
+
+    var body: some View {
+        shape.fill(Theme.spectrum)
+            .opacity(isOver ? 0 : 0.2)
+            .onAppear { withAnimation(.easeOut(duration: 0.7).delay(delay)) { isOver = true } }
     }
 }
 

@@ -4,7 +4,7 @@ import SwiftUI
 /// doto's one mark: a number in a circle that fills when done. It is the checkbox in a row, the
 /// count of a session, and the icon at the screen edge.
 struct Ring: View {
-    enum Content: Equatable { case number(Int), symbol(String) }
+    enum Content: Equatable { case number(Int), symbol(String), blank }
 
     var content: Content
     var size: CGFloat = 22
@@ -12,29 +12,33 @@ struct Ring: View {
     /// Arc drawn over the outline, from 0 to 1.
     var progress = 0.0
     var isDashed = false
+    var hasOutline = true
     /// Shows a faint tick in place of the number, to say "click to check".
     var invitesCheck = false
+
+    @State private var bursts = 0
 
     private var line: CGFloat { max(1.25, size * 0.06) }
 
     var body: some View {
         ZStack {
             Circle()
-                .strokeBorder(Theme.quiet.opacity(invitesCheck ? 0 : 0.45), style: StrokeStyle(lineWidth: line, dash: isDashed ? [2.5, 2.5] : []))
+                .strokeBorder(Theme.quiet.opacity(invitesCheck || !hasOutline ? 0 : 0.45), style: StrokeStyle(lineWidth: line, dash: isDashed ? [2.5, 2.5] : []))
             Circle()
                 .strokeBorder(Theme.accent, lineWidth: line)
                 .opacity(invitesCheck ? 1 : 0)
             Circle()
                 .inset(by: line / 2)
                 .trim(from: 0, to: progress)
-                .stroke(Theme.accent, style: StrokeStyle(lineWidth: line * 1.4, lineCap: .round))
+                .stroke(Theme.spectrum, style: StrokeStyle(lineWidth: line * 1.6, lineCap: .round))
                 .rotationEffect(.degrees(-90))
             label
                 .foregroundStyle(Theme.quiet)
                 .opacity(isDone || invitesCheck ? 0 : 1)
             Circle()
-                .fill(Theme.accent)
+                .fill(Theme.done)
                 .scaleEffect(isDone ? 1 : 0.4)
+                .animation(Motion.pop, value: isDone)
                 .opacity(isDone ? 1 : 0)
             Tick()
                 .trim(from: 0, to: isDone || invitesCheck ? 1 : 0)
@@ -42,6 +46,8 @@ struct Ring: View {
                 .frame(width: size * 0.42, height: size * 0.32)
         }
         .frame(width: size, height: size)
+        .background { Burst(trigger: bursts, reach: size * 0.95, dot: size * 0.16) }
+        .onChange(of: isDone) { if isDone { bursts += 1 } }
         .contentShape(Circle())
     }
 
@@ -51,6 +57,8 @@ struct Ring: View {
             Text(number, format: .number.grouping(.never))
                 .font(.system(size: size * (number > 99 ? 0.36 : 0.48), weight: .medium).monospacedDigit())
                 .contentTransition(.numericText(value: Double(number)))
+        case .blank:
+            EmptyView()
         case .symbol(let name):
             Image(systemName: name).font(.system(size: size * 0.42, weight: .semibold))
         }

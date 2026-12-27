@@ -2,23 +2,32 @@
 # Drives the real app end to end and checks what reached the database. Takes about 40 seconds.
 # Runs on a fake display with throwaway data: your pointer, keyboard and tasks are not touched.
 # macOS keeps menus on a real screen, so three flash for a moment in a corner.
+# An open menu also takes the keyboard, so the script first waits until you have paused for 3 seconds.
 cd "${0:A:h}/.."
 ./scripts/build.sh --debug || exit 1
 work=$(mktemp -d); app=$PWD/dist/doto-dev.app; db=$work/data/doto.sqlite; failures=0
 swiftc -O scripts/drive.swift -o $work/drive 2>/dev/null || exit 1
 
 stop() { pkill $1 -x doto-dev; while pgrep -x doto-dev >/dev/null; do sleep 0.1; done; sleep 0.4 }
-start() { : > $work/log; open -g --env DOTO_DRIVE=1 --env DOTO_DATA_DIR=$work/data --stdout $work/log --stderr $work/err $app; sleep 1 }
+start() { : > $work/log; open -g --env DOTO_DRIVE=${1:-1} --env DOTO_DATA_DIR=$work/data --stdout $work/log --stderr $work/err $app; sleep 1 }
 drive() { $work/drive "$1" }
 check() { # name, actual, expected
   if [[ "$2" == "$3" ]]; then echo "ok    $1"; else echo "FAIL  $1\n      got:  $2\n      want: $3"; (( failures++ )); fi
 }
 shown() { drive "status now"; sleep 0.1; tail -1 $work/log | grep -oE "(Ring|Panel)Window" | sort -u | tr '\n' ' ' | sed 's/ $//' }
 field() { drive "status now"; sleep 0.1; grep "^TEXT" $work/log | tail -1 }
+pause() {
+  for i in {1..240}; do
+    (( $(ioreg -c IOHIDSystem | awk '/HIDIdleTime/ {print $NF; exit}') >= 3000000000 )) && return
+    sleep 0.5
+  done
+  echo "You have been busy for two minutes. Run this again when the Mac is idle."; stop; exit 2
+}
 menu() { drive "sleep 0.4; menu"; sleep 0.1; grep "^MENU" $work/log | tail -1 }
+panel() { drive "status now"; sleep 0.1; grep "^PANEL" $work/log | tail -1 }
 sql() { sqlite3 $db "$1" }
 open_panel="pointer 4071.5 -8500; sleep 0.3; pointer 4036 -8500; click 38 38; sleep 0.6"
-leave="pointer 3000 -8500; sleep 0.7"
+leave="pointer 3000 -8500; sleep 1"
 
 stop; mkdir -p $work/data; start
 check "greets at launch" "$(shown)" "RingWindow"
@@ -51,13 +60,13 @@ check "dragging reorders" "$(sql "SELECT group_concat(title, '|') FROM (SELECT t
 drive "hover 190 122; sleep 0.3; click 360 122; sleep 0.5; type Ref. 35; return; sleep 0.4"
 check "commenting" "$(sql "SELECT c.body || ' on ' || t.title FROM comments c JOIN tasks t ON t.id = c.task_id")" "Ref. 35 on APEIM"
 
-drive "$leave; pointer 4071.5 -8500; sleep 0.3; pointer 4036 -8500; rpress 38 38"
+drive "$leave"; pause; drive "pointer 4071.5 -8500; sleep 0.3; pointer 4036 -8500; rpress 38 38"
 check "right-clicking the ring opens its menu" "$(menu)" "MENU Open at Login|-|Quit doto"
 drive "pointer 3000 -8500; sleep 0.8"
 check "the ring stays while its menu is open" "$(shown)" "RingWindow"
 drive "closemenu; sleep 0.7; $open_panel; esc; sleep 0.3; rpress 190 122"
 check "right-clicking a task opens its menu" "$(menu)" "MENU Edit|Comment|-|Delete"
-drive "pointer 3000 -8500; sleep 0.7"
+drive "$leave"
 check "the panel stays while a menu is open" "$(shown)" "PanelWindow"
 drive "pointer 3900 -8500; pick Comment; sleep 0.5; type half a note; sleep 0.2"
 
@@ -67,7 +76,7 @@ drive "$open_panel"
 check "an unsent comment is still there, cursor in it" "$(field)" "TEXT half a note {11, 0}"
 drive "esc; sleep 0.4"
 check "Esc closes the row first" "$(shown)" "PanelWindow"
-drive "esc; sleep 0.6"
+drive "esc; sleep 1"
 check "Esc again closes the panel" "$(shown)" ""
 
 drive "pointer 3000 -8500; $open_panel; click 62 66; sleep 0.5; type Bariatrics hub; return; sleep 0.6; type Tabla 2; return; sleep 0.4"
@@ -75,12 +84,33 @@ check "a new session has its own list" "$(sql "SELECT s.title || ': ' || t.title
 drive "click 388 66; sleep 0.5; click 384 141; sleep 0.5"
 check "recovering from History" "$(sql 'SELECT count(*) FROM tasks WHERE completed_at IS NOT NULL')" "0"
 
-drive "click 62 66; sleep 0.5; click 62 66; sleep 0.5; press 354 66; sleep 0.4; closemenu; sleep 0.4; click 190 141; sleep 0.5; status now"; sleep 0.1
+pause; drive "click 62 66; sleep 0.5; click 62 66; sleep 0.5; press 354 66; sleep 0.4; closemenu; sleep 0.4; click 190 141; sleep 0.5; status now"; sleep 0.1
 check "the first click after a menu counts" "$($work/drive "type marker; return; sleep 0.4"; sql "SELECT s.title FROM tasks t JOIN sessions s ON s.id = t.session_id WHERE t.title = 'marker'")" "My tasks"
 
 drive "type written just before the crash; return; sleep 0.05"
 stop -9; start
 check "everything survives kill -9" "$(sql 'PRAGMA integrity_check; SELECT count(*) FROM tasks; SELECT title FROM tasks ORDER BY created_at DESC LIMIT 1' | tr '\n' ' ')" "ok 7 written just before the crash "
+
+sleep 2.6
+drive "$open_panel; paste $(printf 'extra %s\\n' {1..5}); return; sleep 0.8"
+check "the panel grows with its tasks" "$(panel)" "PANEL 228 570 of 926 clicks=true"
+drive "paste $(printf 'more %s\\n' {1..30}); return; sleep 1"
+check "it stops growing at the end of the screen" "$(panel)" "PANEL 0 926 of 926 clicks=true"
+drive "pointer 3900 -8048; sleep 0.05"
+check "clicks beside the panel are not taken" "$(panel)" "PANEL 0 926 of 926 clicks=false"
+stop
+
+# macOS neither scrolls nor cuts slides short on a display nobody can see, so these need the real one.
+# The panel appears for about four seconds, once you have paused.
+pause; start onscreen; sleep 2.6
+read edge middle <<< $(osascript -l JavaScript -e 'ObjC.import("AppKit"); const f = $.NSScreen.screens.js.map(s => s.frame).sort((a, b) => b.origin.x + b.size.width - a.origin.x - a.size.width)[0]; `${f.origin.x + f.size.width - 0.5} ${f.origin.y + f.size.height / 2}`')
+drive "pointer $edge $middle; sleep 0.4; pointer $(( edge - 36 )) $middle; click 38 38; sleep 0.8; scroll -200; sleep 0.4; scroll 5; sleep 0.4"
+scrolls=($(grep "^SCROLL" $work/log | awk '{print $2 - $4}'))
+check "a long list scrolls to its end and back" "$scrolls" "0 -50"
+drive "pointer $(( edge - 300 )) $middle; sleep 0.05; pointer $(( edge - 900 )) $middle; sleep 0.35"
+check "after a fast exit the panel is still sliding out" "$(shown)" "PanelWindow"
+sleep 1
+check "and then it is gone" "$(shown)" ""
 check "no errors logged" "$(cat $work/err)" ""
 stop; rm -rf $work
 echo; (( failures == 0 )) && echo "All end-to-end checks passed." || { echo "$failures failed."; exit 1 }

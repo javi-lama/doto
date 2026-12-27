@@ -16,10 +16,14 @@ struct TasksScreen: View {
                         .help("Done today")
                         .accessibilityLabel("\(session.doneToday) of \(session.openCount + session.doneToday) done today")
                 }
-                IconButton(symbol: "clock.arrow.circlepath", label: "History") { model.showHistory() }
+                IconButton(symbol: "clock.arrow.circlepath", label: "History", motion: .rewind) { model.showHistory() }
             }
             ProgressLine(value: model.current?.progress ?? 0)
-            if model.tasks.isEmpty { empty } else { TaskList(model: model, focus: focus) }
+            // The list stays in place while empty, so the first task also arrives with its animation.
+            // A list per session keeps switching sessions from looking like adding tasks.
+            TaskList(model: model, focus: focus)
+                .id(model.current?.id)
+                .overlay { if model.tasks.isEmpty { empty } }
             Composer(ring: .number(model.tasks.count + 1), prompt: "New task", text: $model.taskDraft, focus: focus, isActive: model.screen == .tasks) {
                 withAnimation(Motion.layout) { model.submitTask() }
             }
@@ -30,7 +34,7 @@ struct TasksScreen: View {
     @ViewBuilder private var empty: some View {
         let done = model.current?.doneToday ?? 0
         if done > 0 {
-            EmptyNote(title: "All clear", detail: done == 1 ? "1 task done today" : "\(done) tasks done today")
+            EmptyNote(title: "All clear", detail: done == 1 ? "1 task done today" : "\(done) tasks done today", celebrates: true)
         } else {
             EmptyNote(title: "No tasks yet", detail: "Type one below. Paste a list to add them all.")
         }
@@ -44,9 +48,10 @@ private struct ProgressLine: View {
     var body: some View {
         GeometryReader { area in
             Capsule().fill(Theme.ink.opacity(0.07))
-            Capsule().fill(Theme.accent).frame(width: area.size.width * value)
+            Capsule().fill(Theme.spectrum).frame(width: area.size.width * value)
         }
-        .frame(height: 2)
+        .frame(height: 3)
+        .addsToHeight()
         .padding(.horizontal, 18)
         .animation(Motion.layout, value: value)
         .accessibilityHidden(true)
@@ -66,31 +71,47 @@ private struct TaskList: View {
         var target: Int
     }
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private static let spacing: CGFloat = 2
+    /// After adding, the list keeps to its end while the panel grows and the composer shrinks back.
+    @State private var followsEndUntil = Date.distantPast
     @State private var drag: Drag?
     @State private var frames: [UUID: CGRect] = [:]
+    /// Tasks added a moment ago, each lit up briefly.
+    @State private var fresh: [UUID: Int] = [:]
 
     var body: some View {
         ScrollViewReader { scroller in
             FadingScroll {
                 VStack(spacing: Self.spacing) {
                     ForEach(Array(model.tasks.enumerated()), id: \.element.id) { index, task in
-                        TaskRow(model: model, task: task, number: index + 1, isDragged: drag?.id == task.id, focus: focus)
+                        TaskRow(model: model, task: task, number: index + 1, isDragged: drag?.id == task.id, freshness: fresh[task.id], focus: focus)
+                            // Moves as one piece, highlight included.
+                            .geometryGroup()
                             .offset(y: offset(of: index))
                             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("list")) } action: { frames[task.id] = $0 }
                             .zIndex(drag?.id == task.id ? 1 : 0)
                             .gesture(reorder(task, at: index), isEnabled: model.expandedTask != task.id && !task.isDone)
-                            .transition(.asymmetric(insertion: .opacity.combined(with: .offset(y: 10)), removal: .opacity.combined(with: .offset(x: 24))))
+                            .transition(reduceMotion ? .opacity : .asymmetric(insertion: .rise, removal: .vanish))
                     }
                 }
+                // Without it an empty list has no width, and the first row would grow sideways.
+                .frame(maxWidth: .infinity)
                 .coordinateSpace(.named("list"))
                 .animation(Motion.layout, value: model.tasks.map(\.id))
+            }
+            .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height - $0.containerSize.height } action: { _, hidden in
+                guard hidden > 0, followsEndUntil > .now else { return }
+                withAnimation(Motion.layout) { scroller.scrollTo(ScrollContent.id, anchor: .bottom) }
             }
             // The panel can be closed from the keyboard in the middle of a drag.
             .onChange(of: model.isReordering) { if !model.isReordering { drag = nil } }
             .onChange(of: model.tasks.map(\.id)) { old, new in
+                let added = new.filter { !old.contains($0) }
+                // Everything is new when the session changes, and then nothing is.
+                fresh = added.count < new.count || old.isEmpty ? Dictionary(uniqueKeysWithValues: added.enumerated().map { ($1, $0) }) : [:]
                 guard new.count > old.count, let last = new.last, !old.contains(last) else { return }
-                withAnimation(Motion.layout) { scroller.scrollTo(last, anchor: .bottom) }
+                followsEndUntil = .now + 0.8
             }
         }
     }

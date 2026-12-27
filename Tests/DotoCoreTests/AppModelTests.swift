@@ -297,12 +297,17 @@ import Testing
     func textIsReadableOverAnyWallpaper(palette: Palette, wallpaper: RGB) {
         let surface = palette.surface.over(wallpaper, opacity: Palette.surfaceOpacity)
         let focused = palette.accent.over(surface, opacity: Palette.washOpacity)
-        for background in [surface, focused] {
+        // The two glows sit in opposite corners, so the worst spot is the middle of either one.
+        let glowing = [palette.sky, palette.pink].map { $0.over(surface, opacity: Palette.glowOpacity) }
+        let glowingRows = glowing.map { palette.accent.over($0, opacity: Palette.washOpacity) }
+        for background in [surface, focused] + glowing + glowingRows {
             #expect(contrast(palette.ink, background) >= 7)
             #expect(contrast(palette.quiet, background) >= 4.5)
             #expect(contrast(palette.accent, background) >= 4.5)
             #expect(contrast(palette.danger, background) >= 4.5)
         }
+        // The tick lies on a blend of these two.
         #expect(contrast(palette.onAccent, palette.accent) >= 4.5)
+        #expect(contrast(palette.onAccent, palette.pink) >= 4.5)
     }
 }

@@ -30,13 +30,18 @@ A to-do column that lives behind the right edge of the screen. Hover the edge, c
 
 | Pointer | Closes after |
 |---|---|
-| More than 20 pt outside | 0.12 s |
+| More than 20 pt outside | 0.08 s |
 | Within 20 pt of the border | 0.4 s, reversible |
 | Button held, or a menu open | does not close |
 
 - The keyboard goes back to your app the moment the panel starts to leave, not when it has gone.
 - Unsent text survives closing. Esc closes. Opening doto again from Spotlight shows the panel until the pointer has been in and out.
 - The window never moves; its content slides inside it. Moving the window would show it on the neighbouring display.
+
+- The panel always leaves the same way: from rest, solid, out of sight in about 0.4 s, whatever the pointer's speed. Taking the pointer's speed was tried and read as vanishing.
+- **Height.** The panel is at least 420 pt tall, a little more than its width, and grows with its rows until it fills the screen less a margin. Then the list scrolls. Its top stays put while it grows, until the bottom runs out of room. If it shrinks from under the pointer, that does not count as leaving.
+- The window is always as tall as the screen allows, and only the panel inside it changes. Clicks outside the panel pass through.
+- The panel grows from the height of the ring that opened it, and shrinks back to it. Turning back mid-slide reverses it from where it is.
 
 **Tasks.** Click to edit and see comments. Check: the row stays struck for 1.1 s (click again to undo), then leaves for History. Drag to reorder. Pasting several lines makes several tasks.
 **Sessions.** Create, rename, delete, open. Deleting one keeps its checked tasks in History.
@@ -55,9 +60,21 @@ Changes from the Stitch draft, and why:
 | Checked tasks stay in the list | They leave for History | The list is only what is left |
 | Alata + Instrument Sans | SF Pro | Native optical sizing, nothing to bundle |
 | All / Today / Earlier filters | Day headings | Same information, no control |
-| `#5300B7` on lavender surfaces | Violet as the only accent, on neutral glass | Colour then always means "done" or "act" |
+| `#5300B7` on lavender surfaces | Violet to act, with light blue and pink as light | Three colours, each with one job |
 
-Motion is springs only, critically damped, except the ring's small overshoot as it leaves the edge. Reduce Motion swaps slides for fades.
+**Colour.** Violet: what you can act on. Light blue to violet to pink: progress, and the edge of the field you are typing in. Violet to pink: done, and the Add button. Light blue never sits under a white tick, where it would be too pale. Two still glows, light blue at the top left and pink at the bottom right, tint the glass; they go away with Reduce Transparency and Increase Contrast.
+
+**Motion.** Springs, critically damped, except small marks that answer a click.
+
+| Moment | What moves | Why |
+|---|---|---|
+| Add | The arrow flies up, the dashed ring turns, the task rises from the field and lights up once. Pasted lists light up row by row | Shows where the text went |
+| Check | The ring fills and throws six dots, the line is drawn through the words | The one satisfying act in a to-do list |
+| Delete, or checked task leaving | The row blurs and shrinks toward the edge | Shows it left, and which one |
+| Last task done | A large tick with the same burst | Rare, so it may celebrate |
+| Hover an icon | Bin shakes, clock and recover turn back, bubble and pencil hop, chevron leans | Hints at what the button does |
+
+Not animated on purpose: typing, switching rows while editing, scrolling, and anything that loops. Reduce Motion swaps slides for fades and drops the dots, turns and shakes.
 
 ## Code
 

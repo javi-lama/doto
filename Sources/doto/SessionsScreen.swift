@@ -4,6 +4,7 @@ import SwiftUI
 struct SessionsScreen: View {
     @Bindable var model: AppModel
     var focus: FocusState<Field?>.Binding
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 0) {
@@ -20,14 +21,14 @@ struct SessionsScreen: View {
                 .menuIndicator(.hidden)
                 .fixedSize()
                 .accessibilityLabel("doto options")
-                IconButton(symbol: "clock.arrow.circlepath", label: "History") { model.showHistory() }
+                IconButton(symbol: "clock.arrow.circlepath", label: "History", motion: .rewind) { model.showHistory() }
             }
             if model.sessions.isEmpty {
                 EmptyNote(title: "No sessions", detail: "A session is one to-do list, for one block of work.")
             } else {
                 FadingScroll {
                     VStack(spacing: 2) {
-                        ForEach(model.sessions) { SessionRow(model: model, session: $0, focus: focus) }
+                        ForEach(model.sessions) { SessionRow(model: model, session: $0, focus: focus).transition(reduceMotion ? .opacity : .asymmetric(insertion: .rise, removal: .vanish)) }
                     }
                     .animation(Motion.layout, value: model.sessions.map(\.id))
                 }
@@ -69,8 +70,8 @@ private struct SessionRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 0) {
-                IconButton(symbol: "pencil", label: "Rename", size: 24, hoverColour: Theme.accent) { rename() }
-                IconButton(symbol: "trash", label: "Delete", size: 24, hoverColour: Theme.danger) { remove() }
+                IconButton(symbol: "pencil", label: "Rename", size: 24, motion: .hop) { rename() }
+                IconButton(symbol: "trash", label: "Delete", size: 24, hoverColour: Theme.danger, motion: .shake) { remove() }
             }
             .opacity(isHovered && !isEditing ? 1 : 0)
         }

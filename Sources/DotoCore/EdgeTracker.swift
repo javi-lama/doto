@@ -14,12 +14,25 @@ public struct EdgeTracker: Sendable {
     public struct Open: Equatable, Sendable {
         public var display: Display
         public var panel: CGRect
+        /// The height the ring was at, which is where the panel grows from.
+        public var origin: CGFloat
         /// False for a panel opened from Spotlight, until the pointer visits it.
         public var hasEntered: Bool
 
-        /// The panel plus the gap between it and the screen edge.
-        var hotArea: CGRect {
-            CGRect(x: panel.minX, y: panel.minY, width: display.frame.maxX - panel.minX, height: panel.height)
+        /// Where the pointer counts as inside: the panel, plus any space it gave up under the pointer by shrinking.
+        var reach: CGRect
+
+        init(display: Display, panel: CGRect, origin: CGFloat, hasEntered: Bool = false) {
+            (self.display, self.panel, self.origin, self.hasEntered) = (display, panel, origin, hasEntered)
+            reach = panel
+        }
+
+        /// The reach plus the gap between it and the screen edge.
+        var hotArea: CGRect { Self.toEdge(reach, of: display) }
+        var panelArea: CGRect { Self.toEdge(panel, of: display) }
+
+        private static func toEdge(_ rect: CGRect, of display: Display) -> CGRect {
+            CGRect(x: rect.minX, y: rect.minY, width: display.frame.maxX - rect.minX, height: rect.height)
         }
     }
 
@@ -40,8 +53,9 @@ public struct EdgeTracker: Sendable {
         static let ringReach: CGFloat = 20
         static let nearMargin: CGFloat = 20
         static let nearLinger = 0.4
-        static let farLinger = 0.12
-        static let reopenWindow = 0.3
+        static let farLinger = 0.08
+        /// About as long as the panel stays in sight while it leaves.
+        static let reopenWindow = 0.5
         /// Timers may fire a hair early.
         static let slack = 0.001
     }
@@ -66,6 +80,9 @@ public struct EdgeTracker: Sendable {
             if displays != oldValue, let current, !displays.contains(current) { hide() }
         }
     }
+
+    /// The height the panel's content needs.
+    private var panelHeight = PanelGeometry.panelMinHeight
 
     private var point = CGPoint(x: -1, y: -1)
     private var pressOrigin: CGPoint?
@@ -99,13 +116,13 @@ public struct EdgeTracker: Sendable {
 
     public mutating func clickRing(at now: TimeInterval) {
         guard case .peeking(let peek) = phase else { return }
-        show(.open(Open(display: peek.display, panel: PanelGeometry.panelRect(on: peek.display, y: peek.y), hasEntered: false)))
+        show(.open(Open(display: peek.display, panel: PanelGeometry.panelRect(on: peek.display, y: peek.y, height: panelHeight), origin: peek.y)))
         update(at: now)
     }
 
     /// Opens the panel without the pointer, e.g. when doto is launched again from Spotlight.
     public mutating func summon(on display: Display, at now: TimeInterval) {
-        show(.open(Open(display: display, panel: PanelGeometry.panelRect(on: display, y: display.visible.midY), hasEntered: false)))
+        show(.open(Open(display: display, panel: PanelGeometry.panelRect(on: display, y: display.visible.midY, height: panelHeight), origin: display.visible.midY)))
         update(at: now)
     }
 
@@ -119,6 +136,21 @@ public struct EdgeTracker: Sendable {
     public mutating func dismiss() {
         hide()
         mustLeaveStrip = true
+    }
+
+    /// Call when the content's height changes, open or not.
+    public mutating func setPanelHeight(_ height: CGFloat, at now: TimeInterval) {
+        panelHeight = height
+        guard case .open(let open) = phase else { return }
+        phase = .open(fitted(open))
+        update(at: now)
+    }
+
+    private func fitted(_ open: Open) -> Open {
+        var next = open
+        next.panel = PanelGeometry.resized(open.panel, to: panelHeight, on: open.display)
+        next.reach = open.reach.union(next.panel)
+        return next
     }
 
     public mutating func setMenuOpen(_ open: Bool, at now: TimeInterval) {
@@ -153,7 +185,7 @@ public struct EdgeTracker: Sendable {
             if now - closed.at >= Tuning.reopenWindow {
                 justClosed = nil
             } else if pressOrigin == nil, closed.open.hotArea.contains(point) {
-                show(.open(closed.open))
+                show(.open(fitted(closed.open)))
                 return
             }
         }
@@ -200,11 +232,10 @@ public struct EdgeTracker: Sendable {
     private mutating func updateOpen(_ open: Open, at now: TimeInterval) {
         if open.hotArea.contains(point) {
             leftAt = nil
-            if !open.hasEntered {
-                var entered = open
-                entered.hasEntered = true
-                phase = .open(entered)
-            }
+            var inside = open
+            inside.hasEntered = true
+            if open.panelArea.contains(point) { inside.reach = open.panel }
+            if inside != open { phase = .open(inside) }
             return
         }
         if isMenuOpen {
