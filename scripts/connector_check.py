@@ -101,9 +101,11 @@ class Server:
 
 
 def rows(folder, sql, *values):
+    """Runs one statement straight on the database, as the app would, and saves it."""
     database = sqlite3.connect(os.path.join(folder, "doto.sqlite"), timeout=5)
     try:
-        return database.execute(sql, values).fetchall()
+        with database:
+            return database.execute(sql, values).fetchall()
     finally:
         database.close()
 
@@ -180,36 +182,142 @@ def check_race(folder, rounds=40):
           not wrong, "%d rounds wrong. %s" % (len(wrong), "; ".join(wrong[:3])))
 
 
-def check_kill(folder, rounds=120, longest=0.008):
-    # A save takes about 4 ms from the request, so this kills before, during and after it.
-    tasks = [{"title": "Step %d" % i, "comment": "Comment %d" % i} for i in range(1, 21)]
-    wrong, saved, unsaved = [], 0, 0
+def kill_while_saving(what, rounds, longest, prepare):
+    """Kills doto-mcp at a random moment after asking it to save, and looks at what is left.
+
+    prepare(number) gives the folder, the tool, its arguments and a judge of that folder afterwards,
+    which says True for all saved, False for nothing saved and a description of anything else.
+    """
+    wrong, count = "", {True: 0, False: 0}
     for number in range(rounds):
-        name = "Killed %d" % number
+        folder, tool, arguments, judge = prepare(number)
         server = Server(folder)
-        server.call("create_session", name=name, tasks=tasks)
+        server.call(tool, **arguments)
         time.sleep(random.uniform(0, longest))
         server.process.kill()
         server.process.wait()
         # A reply the kill cut short is not the program's doing.
         said = [parse(line) for line in server.drain() if line.endswith(b"\n")]
-
-        found = rows(folder, "SELECT count(t.id), count(c.id) FROM sessions s LEFT JOIN tasks t ON t.session_id = s.id "
-                             "LEFT JOIN comments c ON c.task_id = t.id WHERE s.title = ? GROUP BY s.id", name)
-        # Nothing may be left of a session that is not there.
-        total = rows(folder, "SELECT (SELECT count(*) FROM tasks), (SELECT count(*) FROM comments)")[0]
         integrity = rows(folder, "PRAGMA integrity_check")
-        saved += found == [(20, 20)]
-        unsaved += not found
-        if (found not in ([], [(20, 20)]) or total != (20 * saved, 20 * saved) or integrity != [("ok",)]
-                or (said and not found)):
-            wrong.append("round %d: (tasks, comments) %s, in all %s, integrity %s, answered %s"
-                         % (number, found, total, integrity[0][0], bool(said)))
-            break  # The totals are off from here on.
-    check("killed while saving, %d rounds: all of a session or none of it" % rounds, not wrong, "; ".join(wrong))
+        saved = judge()
+        if integrity != [("ok",)] or saved not in (True, False) or (said and not saved):
+            wrong = "round %d: saved %s, integrity %s, answered %s" % (number, saved, integrity[0][0], bool(said))
+            break  # What follows would only repeat it.
+        count[saved] += 1
+    check("killed while %s, %d rounds: all of it or none of it" % (what, rounds), not wrong, wrong)
     # Without both outcomes the kills never straddled the save, and the line above shows nothing.
-    check("the kills fell on both sides of the save: %d saved, %d not" % (saved, unsaved),
-          saved > 0 and unsaved > 0, "change the range of the delay")
+    check("the kills fell on both sides of %s: %d saved, %d not" % (what, count[True], count[False]),
+          count[True] > 0 and count[False] > 0, "change the range of the delay")
+
+
+def check_killed_create(folder):
+    tasks = [{"title": "Step %d" % i, "comment": "Comment %d" % i} for i in range(1, 21)]
+    sessions = []  # The rounds that saved.
+
+    def prepare(number):
+        name = "Killed %d" % number
+
+        def judge():
+            found = rows(folder, "SELECT count(t.id), count(c.id) FROM sessions s LEFT JOIN tasks t ON t.session_id = s.id "
+                                 "LEFT JOIN comments c ON c.task_id = t.id WHERE s.title = ? GROUP BY s.id", name)
+            if found == [(20, 20)]:
+                sessions.append(name)
+            # Nothing may be left of a session that is not there.
+            total = rows(folder, "SELECT (SELECT count(*) FROM tasks), (SELECT count(*) FROM comments)")[0]
+            if found in ([], [(20, 20)]) and total == (20 * len(sessions), 20 * len(sessions)):
+                return bool(found)
+            return "(tasks, comments) %s, in all %s" % (found, total)
+
+        return folder, "create_session", {"name": name, "tasks": tasks}, judge
+
+    # A save takes about 4 ms from the request, so this kills before, during and after it.
+    kill_while_saving("creating", 120, 0.008, prepare)
+
+
+def contents(folder, known):
+    """Every session, task and comment. What is not in `known` is "new": its id and time are random."""
+    def mark(id, created):
+        return [id, created] if id in known else ["new", "new"]
+
+    comments = rows(folder, "SELECT task_id, id, created_at, body, deleted_at, deletion_id FROM comments ORDER BY created_at, rowid")
+    tasks = rows(folder, "SELECT id, created_at, session_id, title, position, completed_at, deleted_at, deletion_id "
+                         "FROM tasks ORDER BY session_id, position, rowid")
+    return (rows(folder, "SELECT * FROM sessions ORDER BY rowid"),
+            [mark(*t[:2]) + list(t[2:]) + [[mark(*c[1:3]) + list(c[3:]) for c in comments if c[0] == t[0]]] for t in tasks],
+            len(comments))
+
+
+def check_killed_update(folder):
+    """An update that reverses, rewords and adds to a session with a checked task and comments."""
+    base = os.path.join(folder, "base")
+    shutil.copytree(os.path.join(folder, os.pardir, "template"), base)
+    server = Server(base)
+    tasks = [{"title": "Task %d" % i, "comment": "Kept %d" % i} if i % 2 else {"title": "Task %d" % i} for i in range(1, 10)]
+    session = server.ask("create_session", name="Existing", tasks=tasks)["session"]["id"]
+    rows(base, "UPDATE tasks SET completed_at = 1000 WHERE title = 'Task 3'")
+    seen = server.ask("read_session", session_id=session)
+    server.close()
+
+    known = {id for table in ("tasks", "comments") for id, in rows(base, "SELECT id FROM " + table)}
+    before = contents(base, known)
+    reworded = seen["open"][0]["id"]  # It has a comment already, which must stay.
+    plan = [{"id": task["id"]} for task in reversed(seen["open"])]
+    plan[-1]["title"] = "Task 1, reworded"
+    added = [{"title": "Added %d" % i, "comment": "Why %d" % i} for i in range(20)]
+    plan = added[:10] + plan + added[10:]
+
+    # What a whole save leaves: the plan's order, the checked task after the second of the old ones, as it was.
+    old = {task[0]: task for task in before[1]}
+    order = []
+    for entry in plan:
+        if "id" not in entry:
+            order.append(["new", "new", session, entry["title"], None, None, None, None,
+                          [["new", "new", entry["comment"], None, None]]])
+            continue
+        task = list(old[entry["id"]])
+        if entry["id"] == reworded:
+            task[8] = task[8] + [["new", "new", "Was: " + task[3], None, None]]
+            task[3] = entry["title"]
+        order.append(task)
+    order.insert(12, next(list(task) for task in before[1] if task[5] is not None))
+    for position, task in enumerate(order, 1):
+        task[4] = float(position)
+    after = (before[0], order, before[2] + len(added) + 1)
+
+    def prepare(number):
+        copy = os.path.join(folder, "round %d" % number)
+        shutil.copytree(base, copy)
+
+        def judge():
+            found = contents(copy, known)
+            if found in (before, after):
+                return found == after
+            return "neither as before nor as asked: %d tasks, %d comments" % (len(found[1]), found[2])
+
+        return copy, "update_session", {"session_id": session, "revision": seen["revision"], "tasks": plan}, judge
+
+    kill_while_saving("updating", 120, 0.008, prepare)
+
+
+def check_change_in_app(folder):
+    server = Server(folder)
+    session = only_session(server)
+    revision = server.ask("read_session", session_id=session)["revision"]
+    tasks = [{"title": "Draft the abstract"}, {"title": "Send it", "comment": "To all."}]
+    revision = server.ask("update_session", session_id=session, revision=revision, tasks=tasks)["revision"]
+    seen = server.ask("read_session", session_id=session)
+
+    rows(folder, "UPDATE tasks SET title = 'Draft the abstract today' WHERE title = 'Draft the abstract'")
+    known = {id for table in ("tasks", "comments") for id, in rows(folder, "SELECT id FROM " + table)}
+    before = contents(folder, known)
+    plan = [{"id": task["id"]} for task in reversed(seen["open"])] + [{"title": "Add the figure", "comment": "One."}]
+    server.call("update_session", session_id=session, revision=revision, tasks=plan)
+    refused, text = server.answer()
+    server.close()
+    outdated = "The session changed since it was read. Nothing was saved. Read it again, plan again, and show the user the new list."
+    unchanged = contents(folder, known) == before
+    check("a task changed in the app: the older update is refused and changes nothing",
+          refused and text == outdated and unchanged, "refused %s, unchanged %s, %s" % (refused, unchanged, str(text)[:200]))
 
 
 def check_output():
@@ -226,7 +334,7 @@ def main():
             template = os.path.join(work, "template")
             os.mkdir(template)
             make_data(template)
-            for test in (check_restart, check_race, check_kill):
+            for test in (check_restart, check_race, check_change_in_app, check_killed_create, check_killed_update):
                 folder = os.path.join(work, test.__name__)
                 shutil.copytree(template, folder)
                 try:
