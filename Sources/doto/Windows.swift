@@ -29,9 +29,30 @@ class EdgeWindow: NSPanel {
         acceptsMouseMovedEvents = true
         // doto is never the active app, and by default the first click in an inactive app's window does
         // nothing. Let gestures have it, so the first click on a row counts.
+        #if DEBUG
+        let content = content.modifier(DrivenAccess())
+        #endif
         let host = NSHostingView(rootView: content.environment(stage).allowsWindowActivationEvents())
         host.sizingOptions = []
         contentView = host
+    }
+
+    private var isPressed = false
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .leftMouseDown { isPressed = true }
+        if event.type == .leftMouseUp { isPressed = false }
+        super.sendEvent(event)
+    }
+
+    /// A menu takes the release of the click that opened it. SwiftUI then still sees a button held down
+    /// and ignores the next click, so release it here, away from any control.
+    func menuDidClose() {
+        DispatchQueue.main.async { [self] in
+            guard isPressed, NSEvent.pressedMouseButtons & 1 == 0 else { return }
+            let release = NSEvent.mouseEvent(with: .leftMouseUp, location: CGPoint(x: -1, y: -1), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 0)
+            if let release { sendEvent(release) }
+        }
     }
 
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
@@ -81,6 +102,16 @@ final class RingWindow: EdgeWindow {
     }
 
     func hide() { leave(with: Motion.close) }
+
+    /// The ring is a button, and here SwiftUI's button swallows the right click meant for its menu.
+    override func sendEvent(_ event: NSEvent) {
+        let wantsMenu = event.type == .rightMouseDown || (event.type == .leftMouseDown && event.modifierFlags.contains(.control))
+        if wantsMenu, let view = contentView, let menu = view.menu(for: event) {
+            NSMenu.popUpContextMenu(menu, with: event, for: view)
+        } else {
+            super.sendEvent(event)
+        }
+    }
 }
 
 @MainActor final class ClickRelay {

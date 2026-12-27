@@ -27,6 +27,7 @@ struct TaskRow: View {
 
             VStack(alignment: .leading, spacing: 6) {
                 title
+                    .accessibilityActions { menu }
                 if isExpanded { comments } else if let last = task.comments.last { preview(last) }
             }
             .padding(.vertical, 3)
@@ -78,6 +79,7 @@ struct TaskRow: View {
                 .foregroundStyle(Theme.ink)
                 .fixedSize(horizontal: false, vertical: true)
                 .focused(focus, equals: .comment(task.id))
+                .accessibilityLabel("Add a comment")
                 .onSubmit {
                     withAnimation(Motion.layout) { model.submitComment(to: task.id) }
                     focus.wrappedValue = .comment(task.id)
@@ -163,6 +165,8 @@ private struct CommentRow: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                     .onTapGesture { model.beginEditing(.comment(comment.id), text: comment.body) }
+                    .accessibilityAction(named: "Edit") { model.beginEditing(.comment(comment.id), text: comment.body) }
+                    .accessibilityAction(named: "Delete") { withAnimation(Motion.layout) { model.deleteComment(comment.id) } }
                 IconButton(symbol: "xmark", label: "Delete comment", size: 18, hoverColour: Theme.danger) {
                     withAnimation(Motion.layout) { model.deleteComment(comment.id) }
                 }

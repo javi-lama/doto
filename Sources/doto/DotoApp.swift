@@ -22,6 +22,8 @@ enum DotoApp {
             let edge = EdgeController(model: model)
             self.edge = edge
             edge.start()
+            // Only the app itself may register as a login item, so scripts/install.sh asks it to.
+            if CommandLine.arguments.contains("--open-at-login") { LoginItem.set(true) }
         } catch {
             Self.reportUnreadableData(error)
         }

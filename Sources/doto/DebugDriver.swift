@@ -24,6 +24,13 @@ import SwiftUI
     static func attach(to edge: EdgeController) {
         guard isOn else { return }
         edge.fakePointer = (CGPoint(x: 600, y: -8400), false)
+        NotificationCenter.default.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { note in
+            nonisolated(unsafe) let opened = note.object as? NSMenu
+            MainActor.assumeIsolated { menu = opened }
+        }
+        NotificationCenter.default.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: nil) { _ in
+            MainActor.assumeIsolated { menu = nil }
+        }
         DistributedNotificationCenter.default().addObserver(forName: .init("doto.drive"), object: nil, queue: .main) { [weak edge] note in
             let command = note.object as? String ?? ""
             MainActor.assumeIsolated { if let edge { run(command, on: edge) } }
@@ -51,6 +58,29 @@ import SwiftUI
         case "down" where numbers.count == 2: mouse(.leftMouseDown, numbers)
         case "drag" where numbers.count == 2: mouse(.leftMouseDragged, numbers)
         case "up" where numbers.count == 2: mouse(.leftMouseUp, numbers)
+        case "press" where numbers.count == 2: openMenu(.leftMouseDown, numbers)
+        case "rpress" where numbers.count == 2: openMenu(.rightMouseDown, numbers)
+        case "menu":
+            print("MENU", menu.map { $0.items.map { $0.isSeparatorItem ? "-" : $0.title + ($0.state == .on ? " (on)" : "") }.joined(separator: "|") } ?? "none")
+            if menu != nil {
+                let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+                for w in windows where w["kCGWindowOwnerPID"] as? Int32 == getpid() { print("WINDOW", w["kCGWindowLayer"] ?? "", w["kCGWindowBounds"] ?? "") }
+            }
+            fflush(stdout)
+        case "pick":
+            guard let menu, let index = menu.items.firstIndex(where: { $0.title == rest }) else { return print("NO ITEM \(rest)") }
+            menu.cancelTrackingWithoutAnimation()
+            menu.performActionForItem(at: index)
+        case "closemenu": menu?.cancelTrackingWithoutAnimation()
+        case "access":
+            access.reduceMotion = rest.contains("motion")
+            access.reduceTransparency = rest.contains("transparency")
+            access.moreContrast = rest.contains("contrast")
+        case "speech":
+            // Builds the elements, as a screen reader's first question would.
+            NSApp.accessibilitySetValue(true, forAttribute: .init(rawValue: "AXEnhancedUserInterface"))
+            if let view = window?.contentView { describe(view, depth: 0) }
+            fflush(stdout)
         case "type": rest.forEach { key(String($0), code: 0) }
         case "return": key("\r", code: 36)
         case "esc": key("\u{1B}", code: 53)
@@ -80,6 +110,38 @@ import SwiftUI
         let location = CGPoint(x: point[0], y: window.frame.height - point[1])
         let event = NSEvent.mouseEvent(with: type, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1)
         if let event { NSApp.sendEvent(event) }
+    }
+
+    private static weak var menu: NSMenu?
+
+    /// A menu runs its own event loop until it closes. Starting it from a timer keeps the main queue,
+    /// and with it the next command, running meanwhile. The menu takes the button's release, so none is sent.
+    private static func openMenu(_ down: NSEvent.EventType, _ point: [Double]) {
+        RunLoop.main.add(Timer(timeInterval: 0, repeats: false) { _ in
+            MainActor.assumeIsolated { mouse(down, point) }
+        }, forMode: .common)
+    }
+
+    /// Accessibility settings for doto alone, leaving the Mac's as they are.
+    @Observable final class Access {
+        var reduceMotion = false
+        var reduceTransparency = false
+        var moreContrast = false
+    }
+    static let access = Access()
+
+    /// What VoiceOver would find, one element per line.
+    private static func describe(_ element: Any, depth: Int) {
+        // SwiftUI's elements answer the accessibility calls without declaring the protocol.
+        guard let element = element as? NSObject, depth < 30 else { return }
+        func ask(_ name: String) -> Any? {
+            element.responds(to: Selector((name))) ? element.perform(Selector((name)))?.takeUnretainedValue() : nil
+        }
+        let role = ask("accessibilityRole") as? String ?? "-"
+        let words = ["accessibilityLabel", "accessibilityTitle", "accessibilityValue", "accessibilityPlaceholderValue"].compactMap(ask).map { "\($0)" }.filter { !$0.isEmpty }
+        let actions = (ask("accessibilityCustomActions") as? [NSAccessibilityCustomAction] ?? []).map(\.name)
+        if !["-", "AXGroup", "AXUnknown"].contains(role) || !words.isEmpty { print("SPEECH", role, words, actions) }
+        for child in ask("accessibilityChildren") as? [Any] ?? [] { describe(child, depth: depth + 1) }
     }
 
     private static func hover(_ point: [Double]) {
@@ -139,6 +201,20 @@ import SwiftUI
         let image = unsafeBitCast(symbol, to: Capture.self)(area, options.rawValue, id, CGWindowImageOption.bestResolution.rawValue)
         guard let image = image?.takeRetainedValue() else { return print("NO IMAGE") }
         try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: URL(filePath: path))
+    }
+}
+
+/// Applies the driver's accessibility settings to a window's content.
+struct DrivenAccess: ViewModifier {
+    @Environment(\.accessibilityReduceMotion) private var motion
+    @Environment(\.accessibilityReduceTransparency) private var transparency
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\._accessibilityReduceMotion, motion || DebugDriver.access.reduceMotion)
+            .environment(\._accessibilityReduceTransparency, transparency || DebugDriver.access.reduceTransparency)
+            .environment(\._colorSchemeContrast, DebugDriver.access.moreContrast ? .increased : contrast)
     }
 }
 

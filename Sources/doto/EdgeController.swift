@@ -49,7 +49,10 @@ import DotoCore
             MainActor.assumeIsolated { self?.update { $0.setMenuOpen(true, at: $1) } }
         }
         centre.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.update { $0.setMenuOpen(false, at: $1) } }
+            MainActor.assumeIsolated {
+                self?.update { $0.setMenuOpen(false, at: $1) }
+                self?.panel.menuDidClose()
+            }
         }
 
         #if DEBUG

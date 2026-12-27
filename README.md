@@ -25,12 +25,10 @@ A to-do column that lives behind the right edge of your Mac's screen.
 Needs macOS 26 or later and the Xcode Command Line Tools. Full Xcode is not needed.
 
 ```bash
-./scripts/build.sh
+./scripts/install.sh
 ```
 
-```bash
-cp -R dist/doto.app /Applications/ && open /Applications/doto.app
-```
+This also turns on Open at Login. Run it again to update; your tasks are kept. `./scripts/build.sh` only builds `dist/doto.app`.
 
 ## Test
 
@@ -42,7 +40,7 @@ cp -R dist/doto.app /Applications/ && open /Applications/doto.app
 ./scripts/e2e.sh
 ```
 
-The second one drives the real app on a fake display with throwaway data. It does not touch your pointer, screen or tasks.
+The second one drives the real app on a fake display with throwaway data. It does not touch your pointer or tasks; three menus flash on screen for a moment.
 
 ## Data
 

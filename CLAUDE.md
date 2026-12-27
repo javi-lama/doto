@@ -5,6 +5,7 @@ Native macOS app: SwiftUI views in AppKit panels, SQLite storage, no dependencie
 ## Commands
 - `./scripts/test.sh`: unit tests. Add `--filter Name` for one suite.
 - `./scripts/e2e.sh`: drives the real app off-screen. Run it after any change in `Sources/doto/`.
+- `./scripts/install.sh`: builds, replaces `/Applications/doto.app`, opens it, turns on Open at Login.
 - `./scripts/build.sh`: release app in `dist/`. `--debug` builds the drivable `doto-dev.app`.
 
 Use the scripts, not bare `swift build`. This Mac has no Xcode, and `@State` does not compile against the macOS 27 SDK without it; `scripts/env.sh` picks the 26 SDK.
@@ -21,4 +22,6 @@ Use the scripts, not bare `swift build`. This Mac has no Xcode, and `@State` doe
 - Animate window content, never window frames: a moving window shows on the display to the right.
 - Settle layout before starting a slide, or text reflows on its way in.
 - doto is never the active app. Without `allowsWindowActivationEvents`, the first click on a row is swallowed.
+- A menu takes the release of the click that opened it, so the next click is ignored. `menuDidClose` handles this.
+- SwiftUI's button swallows the right click on the ring. `RingWindow.sendEvent` opens the menu itself.
 - A focused text field selects all its text, so the next key would erase it. `PanelWindow.makeFirstResponder` handles this.

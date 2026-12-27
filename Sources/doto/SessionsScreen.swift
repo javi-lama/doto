@@ -60,6 +60,10 @@ private struct SessionRow: View {
                         .font(Theme.body.weight(.medium))
                         .foregroundStyle(Theme.ink)
                         .lineLimit(2)
+                        .accessibilityActions {
+                            Button("Open") { model.open(session) }
+                            menu
+                        }
                 }
                 Text(status).font(Theme.small).foregroundStyle(Theme.quiet)
             }
@@ -78,14 +82,15 @@ private struct SessionRow: View {
         .contentShape(Rectangle())
         .onTapGesture { if !isEditing { model.open(session) } }
         .onHover { isHovered = $0 }
-        .contextMenu {
-            Button("Rename") { rename() }
-            Divider()
-            Button("Delete", role: .destructive) { remove() }
-        }
+        .contextMenu { menu }
         .animation(Motion.hover, value: isHovered)
         .accessibilityElement(children: .contain)
-        .accessibilityAction(named: "Open") { model.open(session) }
+    }
+
+    @ViewBuilder private var menu: some View {
+        Button("Rename") { rename() }
+        Divider()
+        Button("Delete", role: .destructive) { remove() }
     }
 
     private var status: String {

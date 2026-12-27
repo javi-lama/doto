@@ -1,6 +1,7 @@
 #!/bin/zsh
 # Drives the real app end to end and checks what reached the database. Takes about 40 seconds.
-# Runs on a fake display with throwaway data: your pointer, keyboard, screen and tasks are not touched.
+# Runs on a fake display with throwaway data: your pointer, keyboard and tasks are not touched.
+# macOS keeps menus on a real screen, so three flash for a moment in a corner.
 cd "${0:A:h}/.."
 ./scripts/build.sh --debug || exit 1
 work=$(mktemp -d); app=$PWD/dist/doto-dev.app; db=$work/data/doto.sqlite; failures=0
@@ -14,6 +15,7 @@ check() { # name, actual, expected
 }
 shown() { drive "status now"; sleep 0.1; tail -1 $work/log | grep -oE "(Ring|Panel)Window" | sort -u | tr '\n' ' ' | sed 's/ $//' }
 field() { drive "status now"; sleep 0.1; grep "^TEXT" $work/log | tail -1 }
+menu() { drive "sleep 0.4; menu"; sleep 0.1; grep "^MENU" $work/log | tail -1 }
 sql() { sqlite3 $db "$1" }
 open_panel="pointer 4071.5 -8500; sleep 0.3; pointer 4036 -8500; click 38 38; sleep 0.6"
 leave="pointer 3000 -8500; sleep 0.7"
@@ -46,8 +48,18 @@ drive "cmd z; sleep 0.5"
 check "undoing the deletion" "$(sql 'SELECT count(*) FROM tasks WHERE deleted_at IS NOT NULL')" "0"
 drive "down 190 122; drag 190 132; drag 190 150; drag 190 170; sleep 0.3; up 190 170; sleep 0.5"
 check "dragging reorders" "$(sql "SELECT group_concat(title, '|') FROM (SELECT title FROM tasks WHERE completed_at IS NULL ORDER BY position)")" "APEIM|PHQ-9 Perú v2|SRQ-13"
-drive "hover 190 122; sleep 0.3; click 360 122; sleep 0.5; type Ref. 35; return; sleep 0.4; type half a note; sleep 0.2"
+drive "hover 190 122; sleep 0.3; click 360 122; sleep 0.5; type Ref. 35; return; sleep 0.4"
 check "commenting" "$(sql "SELECT c.body || ' on ' || t.title FROM comments c JOIN tasks t ON t.id = c.task_id")" "Ref. 35 on APEIM"
+
+drive "$leave; pointer 4071.5 -8500; sleep 0.3; pointer 4036 -8500; rpress 38 38"
+check "right-clicking the ring opens its menu" "$(menu)" "MENU Open at Login|-|Quit doto"
+drive "pointer 3000 -8500; sleep 0.8"
+check "the ring stays while its menu is open" "$(shown)" "RingWindow"
+drive "closemenu; sleep 0.7; $open_panel; esc; sleep 0.3; rpress 190 122"
+check "right-clicking a task opens its menu" "$(menu)" "MENU Edit|Comment|-|Delete"
+drive "pointer 3000 -8500; sleep 0.7"
+check "the panel stays while a menu is open" "$(shown)" "PanelWindow"
+drive "pointer 3900 -8500; pick Comment; sleep 0.5; type half a note; sleep 0.2"
 
 drive "$leave"
 check "moving away closes the panel" "$(shown)" ""
@@ -63,9 +75,12 @@ check "a new session has its own list" "$(sql "SELECT s.title || ': ' || t.title
 drive "click 388 66; sleep 0.5; click 384 141; sleep 0.5"
 check "recovering from History" "$(sql 'SELECT count(*) FROM tasks WHERE completed_at IS NOT NULL')" "0"
 
-drive "click 62 66; sleep 0.5; type written just before the crash; return; sleep 0.05"
+drive "click 62 66; sleep 0.5; click 62 66; sleep 0.5; press 354 66; sleep 0.4; closemenu; sleep 0.4; click 190 141; sleep 0.5; status now"; sleep 0.1
+check "the first click after a menu counts" "$($work/drive "type marker; return; sleep 0.4"; sql "SELECT s.title FROM tasks t JOIN sessions s ON s.id = t.session_id WHERE t.title = 'marker'")" "My tasks"
+
+drive "type written just before the crash; return; sleep 0.05"
 stop -9; start
-check "everything survives kill -9" "$(sql 'PRAGMA integrity_check; SELECT count(*) FROM tasks; SELECT title FROM tasks ORDER BY created_at DESC LIMIT 1' | tr '\n' ' ')" "ok 6 written just before the crash "
+check "everything survives kill -9" "$(sql 'PRAGMA integrity_check; SELECT count(*) FROM tasks; SELECT title FROM tasks ORDER BY created_at DESC LIMIT 1' | tr '\n' ' ')" "ok 7 written just before the crash "
 check "no errors logged" "$(cat $work/err)" ""
 stop; rm -rf $work
 echo; (( failures == 0 )) && echo "All end-to-end checks passed." || { echo "$failures failed."; exit 1 }

@@ -176,7 +176,7 @@ struct Composer: View {
 
     /// Screens that are off stage must not claim the shared focus value.
     @ViewBuilder private var field: some View {
-        let field = TextField(prompt, text: $text, prompt: Text(""), axis: .vertical).prompt(prompt, isShown: text.isEmpty)
+        let field = TextField(prompt, text: $text, prompt: Text(""), axis: .vertical).prompt(prompt, isShown: text.isEmpty).accessibilityLabel(prompt)
         if isActive { field.focused(focus, equals: .composer) } else { field }
     }
 }
@@ -204,6 +204,7 @@ struct InlineEditor: View {
             .foregroundStyle(Theme.ink)
             .fixedSize(horizontal: false, vertical: true)
             .focused(focus, equals: .editor)
+            .accessibilityLabel("Edit")
             .onAppear { Task { @MainActor in focus.wrappedValue = .editor } }
             .onSubmit {
                 withAnimation(Motion.layout) {

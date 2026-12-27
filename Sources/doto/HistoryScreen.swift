@@ -58,6 +58,7 @@ private struct HistoryRow: View {
                     .font(Theme.body)
                     .foregroundStyle(Theme.ink)
                     .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityActions { menu }
                 ForEach(entry.task.comments) { comment in
                     Text(comment.body).font(Theme.small).foregroundStyle(Theme.quiet).lineLimit(2)
                 }
@@ -81,12 +82,14 @@ private struct HistoryRow: View {
         .background(RoundedRectangle(cornerRadius: 14, style: .continuous).fill(Theme.ink.opacity(isHovered ? 0.04 : 0)))
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
-        .contextMenu {
-            Button("Recover") { recover() }
-            Divider()
-            Button("Delete", role: .destructive) { model.deleteFromHistory(entry.id) }
-        }
+        .contextMenu { menu }
         .animation(Motion.hover, value: isHovered)
+    }
+
+    @ViewBuilder private var menu: some View {
+        Button("Recover") { recover() }
+        Divider()
+        Button("Delete", role: .destructive) { withAnimation(Motion.layout) { model.deleteFromHistory(entry.id) } }
     }
 
     private func recover() { withAnimation(Motion.layout) { model.recover(entry.id) } }
