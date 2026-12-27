@@ -1,0 +1,52 @@
+# doto
+
+A to-do column that lives behind the right edge of your Mac's screen.
+
+![doto over light, dark and colourful backdrops](docs/preview.png)
+
+- **Hover** the right edge: a ring appears with the number of tasks left.
+- **Click** it: your tasks slide in. **Move away**: they slide back.
+- No Dock icon, no menu bar icon, no account, no network. Tasks stay on this Mac.
+
+| To | Do |
+|---|---|
+| Add a task | Type and press Return. Paste a list to add every line. |
+| Check a task | Click its number. Click again within a second to undo. |
+| Edit a task | Click its text. |
+| Comment | Hover the task and click the bubble. |
+| Reorder | Drag the task. |
+| Recover a checked task | Open History (clock icon) and click the arrow. |
+| Switch lists | Click ‹ for Sessions. |
+| Undo a deletion | Click Undo, or press ⌘Z in an empty field. |
+| Open at login, or quit | Right-click the ring, or use ⋯ in Sessions. |
+
+## Build and install
+
+Needs macOS 26 or later and the Xcode Command Line Tools. Full Xcode is not needed.
+
+```bash
+./scripts/build.sh
+```
+
+```bash
+cp -R dist/doto.app /Applications/ && open /Applications/doto.app
+```
+
+## Test
+
+```bash
+./scripts/test.sh
+```
+
+```bash
+./scripts/e2e.sh
+```
+
+The second one drives the real app on a fake display with throwaway data. It does not touch your pointer, screen or tasks.
+
+## Data
+
+`~/Library/Application Support/doto/doto.sqlite`. To back it up, quit doto and copy the folder.
+Deleted items are erased from the file a day after you delete them, the next time you open the panel.
+
+Design decisions and their reasons: [docs/DESIGN.md](docs/DESIGN.md).

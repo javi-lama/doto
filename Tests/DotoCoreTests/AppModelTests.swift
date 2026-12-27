@@ -1,0 +1,308 @@
+import Foundation
+import Testing
+@testable import DotoCore
+
+/// Collects delayed work so tests decide when time passes.
+@MainActor final class ManualScheduler {
+    private var jobs: [(delay: TimeInterval, work: @MainActor () -> Void)] = []
+    func schedule(_ delay: TimeInterval, _ work: @escaping @MainActor () -> Void) { jobs.append((delay, work)) }
+    func runAll() { let due = jobs; jobs = []; due.forEach { $0.work() } }
+    func runFirst() { jobs.removeFirst().work() }
+}
+
+@MainActor @Suite struct AppModelTests {
+    let f: Fixture
+    let later = ManualScheduler()
+    let model: AppModel
+
+    init() throws {
+        f = try Fixture()
+        model = AppModel(store: f.store, now: { [f] in f.now }, calendar: Fixture.calendar, after: later.schedule)
+    }
+
+    private func add(_ titles: String...) { for t in titles { model.taskDraft = t; model.submitTask() } }
+    private var titles: [String] { model.tasks.map(\.title) }
+
+    /// What a second launch would see.
+    private func relaunched() throws -> AppModel {
+        try f.reopen()
+        return AppModel(store: f.store, now: { [f] in f.now }, calendar: Fixture.calendar, after: later.schedule)
+    }
+
+    @Test func firstLaunchIsReadyForTyping() {
+        #expect(model.screen == .tasks)
+        #expect(model.current?.title == "My tasks")
+        #expect(model.tasks.isEmpty)
+    }
+
+    @Test func aDeletedStarterSessionDoesNotComeBack() throws {
+        model.deleteSession(try #require(model.current).id)
+        let again = try relaunched()
+        #expect(again.sessions.isEmpty)
+        #expect(again.screen == .sessions)
+    }
+
+    @Test func submittingAddsAndClearsTheField() {
+        add("Ver TRSS")
+        #expect(titles == ["Ver TRSS"])
+        #expect(model.taskDraft == "")
+        model.taskDraft = "   "
+        model.submitTask()
+        #expect(titles == ["Ver TRSS"])
+    }
+
+    @Test func pastingAListAddsEachLine() {
+        model.taskDraft = "1. PHQ-9\n2. SRQ-13\n"
+        model.submitTask()
+        #expect(titles == ["PHQ-9", "SRQ-13"])
+    }
+
+    @Test func eachSessionKeepsItsOwnUnsentText() {
+        let first = model.current!
+        model.taskDraft = "half a thou"
+        model.showSessions()
+        model.sessionDraft = "Second"
+        model.submitSession()
+        #expect(model.current?.title == "Second")
+        #expect(model.screen == .tasks)
+        #expect(model.taskDraft == "")
+        model.open(first)
+        #expect(model.taskDraft == "half a thou")
+    }
+
+    @Test func aFailedSaveKeepsTheTextAndSaysSo() throws {
+        f.rawExecute("CREATE TRIGGER full BEFORE INSERT ON tasks BEGIN SELECT RAISE(ABORT, 'disk is full'); END")
+        model.taskDraft = "do not lose me"
+        model.submitTask()
+        #expect(model.taskDraft == "do not lose me")
+        #expect(model.toast?.isError == true)
+        #expect(model.toast?.message.contains("disk is full") == true)
+        f.rawExecute("DROP TRIGGER full")
+        model.submitTask()
+        #expect(titles == ["do not lose me"])
+    }
+
+    @Test func aCheckedTaskStaysAMomentThenLeaves() {
+        add("a", "b", "c")
+        model.toggle(model.tasks[1])
+        #expect(titles == ["a", "b", "c"])
+        #expect(model.tasks[1].isDone)
+        #expect(model.current?.doneToday == 1 && model.current?.openCount == 2)
+        later.runAll()
+        #expect(titles == ["a", "c"])
+    }
+
+    @Test func clickingAgainRightAwayUnchecksIt() {
+        add("a")
+        model.toggle(model.tasks[0])
+        model.toggle(model.tasks[0])
+        later.runAll()
+        #expect(titles == ["a"])
+        #expect(!model.tasks[0].isDone)
+        #expect(model.current?.doneToday == 0)
+    }
+
+    /// Check, uncheck, check: the first timer must not cut the third click's moment short.
+    @Test func anOldTimerDoesNotHideAReCheckedTask() {
+        add("a")
+        model.toggle(model.tasks[0])
+        model.toggle(model.tasks[0])
+        model.toggle(model.tasks[0])
+        later.runFirst()
+        #expect(titles == ["a"])
+        later.runAll()
+        #expect(titles.isEmpty)
+    }
+
+    @Test func closingThePanelSavesTheEditInProgress() throws {
+        add("old")
+        model.beginEditing(.task(model.tasks[0].id), text: "old")
+        model.editingText = "new"
+        model.panelDidClose()
+        #expect(model.editing == nil)
+        #expect(try relaunched().tasks.map(\.title) == ["new"])
+    }
+
+    @Test func startingAnotherEditSavesTheFirst() {
+        add("a", "b")
+        model.beginEditing(.task(model.tasks[0].id), text: "a")
+        model.editingText = "A"
+        model.beginEditing(.task(model.tasks[1].id), text: "b")
+        #expect(titles == ["A", "b"])
+        #expect(model.editingText == "b")
+    }
+
+    @Test func escapeRestoresTheOldTitleAndEmptyIsNotATitle() {
+        add("keep")
+        model.beginEditing(.task(model.tasks[0].id), text: "keep")
+        model.editingText = "oops"
+        model.cancelEditing()
+        #expect(titles == ["keep"])
+        model.beginEditing(.task(model.tasks[0].id), text: "keep")
+        model.editingText = "  \n "
+        model.commitEditing()
+        #expect(titles == ["keep"])
+    }
+
+    @Test func commentsAreAddedEditedAndRemoved() {
+        add("a")
+        let id = model.tasks[0].id
+        model.commentDrafts[id] = "  Ref. 35 bloqueada "
+        model.submitComment(to: id)
+        #expect(model.tasks[0].comments.map(\.body) == ["Ref. 35 bloqueada"])
+        #expect(model.commentDrafts[id] == nil)
+        let comment = model.tasks[0].comments[0]
+        model.beginEditing(.comment(comment.id), text: comment.body)
+        model.editingText = "Ref. 36"
+        model.commitEditing()
+        #expect(model.tasks[0].comments.map(\.body) == ["Ref. 36"])
+        model.deleteComment(comment.id)
+        #expect(model.tasks[0].comments.isEmpty)
+        model.undo()
+        #expect(model.tasks[0].comments.map(\.body) == ["Ref. 36"])
+    }
+
+    @Test func undoWalksBackThroughSeveralDeletions() {
+        add("a", "b")
+        model.deleteTask(model.tasks[0].id)
+        model.deleteTask(model.tasks[0].id)
+        #expect(titles.isEmpty)
+        #expect(model.toast?.canUndo == true)
+        model.undo()
+        #expect(titles == ["b"])
+        model.undo()
+        #expect(titles == ["a", "b"])
+        #expect(model.toast == nil)
+        model.undo()
+        #expect(titles == ["a", "b"])
+    }
+
+    @Test func aToastExpiresButANewerOneIsNotCutShort() {
+        add("a", "b")
+        model.deleteTask(model.tasks[0].id)
+        model.deleteTask(model.tasks[0].id)
+        let newest = model.toast
+        later.runFirst()
+        #expect(model.toast == newest)
+        later.runAll()
+        #expect(model.toast == nil)
+    }
+
+    @Test func historyGroupsByDayAndRecovers() {
+        f.now = Fixture.calendar.date(from: DateComponents(year: 2026, month: 12, day: 26, hour: 23, minute: 50))!
+        add("late", "early")
+        model.toggle(model.tasks[0])
+        f.now += 1200
+        model.toggle(model.tasks[1])
+        later.runAll()
+        model.showHistory()
+        #expect(model.history.map { $0.entries.map(\.task.title) } == [["early"], ["late"]])
+        model.recover(model.history[1].entries[0].id)
+        #expect(model.history.count == 1)
+        model.back()
+        #expect(model.screen == .tasks)
+        #expect(titles == ["late"])
+    }
+
+    @Test func backFromHistoryReturnsWhereItWasOpened() {
+        model.showSessions()
+        model.showHistory()
+        model.back()
+        #expect(model.screen == .sessions)
+    }
+
+    @Test func reorderingPersists() throws {
+        add("a", "b", "c")
+        model.beginReordering()
+        model.endReordering(model.tasks[2].id, at: 0)
+        #expect(titles == ["c", "a", "b"])
+        #expect(try relaunched().tasks.map(\.title) == ["c", "a", "b"])
+    }
+
+    /// The drop position is counted on screen, where a just-checked row still takes up a place.
+    @Test func reorderingPastAJustCheckedRowLandsWhereItWasDropped() {
+        add("a", "b", "c", "d")
+        model.toggle(model.tasks[0])
+        model.beginReordering()
+        model.endReordering(model.tasks[3].id, at: 1)
+        #expect(titles == ["d", "b", "c"])
+    }
+
+    @Test func noRowVanishesDuringADrag() {
+        add("a", "b", "c")
+        model.toggle(model.tasks[0])
+        model.beginReordering()
+        later.runAll()
+        #expect(titles == ["a", "b", "c"])
+        model.endReordering(model.tasks[1].id, at: 1)
+        #expect(titles == ["b", "c"])
+    }
+
+    @Test func relaunchReturnsToTheLastSession() throws {
+        model.showSessions()
+        model.sessionDraft = "TB questionnaires"
+        model.submitSession()
+        #expect(try relaunched().current?.title == "TB questionnaires")
+    }
+
+    @Test func deletingTheOpenSessionAndUndoing() {
+        add("a")
+        let id = model.current!.id
+        model.showSessions()
+        model.deleteSession(id)
+        #expect(model.sessions.isEmpty && model.current == nil)
+        model.undo()
+        #expect(model.sessions.map(\.openCount) == [1])
+        model.open(model.sessions[0])
+        #expect(titles == ["a"])
+    }
+
+    /// doto stays open for days, so opening the panel has to notice a new day.
+    @Test func progressRestartsOnANewDayWithoutARelaunch() {
+        add("a", "b")
+        model.toggle(model.tasks[0])
+        #expect(model.current?.progress == 0.5)
+        model.panelDidClose()
+        f.now += 86_400
+        model.panelWillOpen()
+        #expect(model.current?.progress == 0)
+        #expect(titles == ["b"])
+    }
+
+    @Test func deletedTextLeavesTheDiskAfterADay() {
+        add("secret")
+        model.deleteTask(model.tasks[0].id)
+        f.now += 3600
+        model.panelWillOpen()
+        #expect(f.rawCount("SELECT count(*) FROM tasks") == 1)
+        f.now += 86_400
+        model.panelWillOpen()
+        #expect(f.rawCount("SELECT count(*) FROM tasks") == 0)
+    }
+}
+
+/// WCAG contrast on the real palette. The panel is translucent, so each colour is checked over the
+/// surface with pure white and pure black behind it: the worst wallpaper there is.
+@Suite struct PaletteTests {
+    private func luminance(_ c: RGB) -> Double {
+        func linear(_ v: Double) -> Double { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+        return 0.2126 * linear(c.red) + 0.7152 * linear(c.green) + 0.0722 * linear(c.blue)
+    }
+    private func contrast(_ a: RGB, _ b: RGB) -> Double {
+        let (x, y) = (luminance(a), luminance(b))
+        return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+    }
+
+    @Test(arguments: [Palette.light, Palette.dark], [RGB(0xFFFFFF), RGB(0x000000)])
+    func textIsReadableOverAnyWallpaper(palette: Palette, wallpaper: RGB) {
+        let surface = palette.surface.over(wallpaper, opacity: Palette.surfaceOpacity)
+        let focused = palette.accent.over(surface, opacity: Palette.washOpacity)
+        for background in [surface, focused] {
+            #expect(contrast(palette.ink, background) >= 7)
+            #expect(contrast(palette.quiet, background) >= 4.5)
+            #expect(contrast(palette.accent, background) >= 4.5)
+            #expect(contrast(palette.danger, background) >= 4.5)
+        }
+        #expect(contrast(palette.onAccent, palette.accent) >= 4.5)
+    }
+}

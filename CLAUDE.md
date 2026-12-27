@@ -1,0 +1,24 @@
+# doto
+
+Native macOS app: SwiftUI views in AppKit panels, SQLite storage, no dependencies. Read `docs/DESIGN.md` before changing behaviour or look.
+
+## Commands
+- `./scripts/test.sh`: unit tests. Add `--filter Name` for one suite.
+- `./scripts/e2e.sh`: drives the real app off-screen. Run it after any change in `Sources/doto/`.
+- `./scripts/build.sh`: release app in `dist/`. `--debug` builds the drivable `doto-dev.app`.
+
+Use the scripts, not bare `swift build`. This Mac has no Xcode, and `@State` does not compile against the macOS 27 SDK without it; `scripts/env.sh` picks the 26 SDK.
+
+## Rules
+- Logic goes in `DotoCore`, which must not import AppKit or SwiftUI. Write the failing test first.
+- `EdgeTracker` stays pure: time and positions in, phase out.
+- Views never write to the store. `AppModel` writes, then reloads.
+- Change the schema only by appending to `Store.migrations`. Never edit an existing entry.
+- Never run a test build against the real data folder. Set `DOTO_DATA_DIR`.
+- Violet means "done" or "act here", nothing else. Colours come from `Palette`, which has contrast tests.
+
+## Traps already hit
+- Animate window content, never window frames: a moving window shows on the display to the right.
+- Settle layout before starting a slide, or text reflows on its way in.
+- doto is never the active app. Without `allowsWindowActivationEvents`, the first click on a row is swallowed.
+- A focused text field selects all its text, so the next key would erase it. `PanelWindow.makeFirstResponder` handles this.

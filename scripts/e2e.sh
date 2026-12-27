@@ -1,0 +1,71 @@
+#!/bin/zsh
+# Drives the real app end to end and checks what reached the database. Takes about 40 seconds.
+# Runs on a fake display with throwaway data: your pointer, keyboard, screen and tasks are not touched.
+cd "${0:A:h}/.."
+./scripts/build.sh --debug || exit 1
+work=$(mktemp -d); app=$PWD/dist/doto-dev.app; db=$work/data/doto.sqlite; failures=0
+swiftc -O scripts/drive.swift -o $work/drive 2>/dev/null || exit 1
+
+stop() { pkill $1 -x doto-dev; while pgrep -x doto-dev >/dev/null; do sleep 0.1; done; sleep 0.4 }
+start() { : > $work/log; open -g --env DOTO_DRIVE=1 --env DOTO_DATA_DIR=$work/data --stdout $work/log --stderr $work/err $app; sleep 1 }
+drive() { $work/drive "$1" }
+check() { # name, actual, expected
+  if [[ "$2" == "$3" ]]; then echo "ok    $1"; else echo "FAIL  $1\n      got:  $2\n      want: $3"; (( failures++ )); fi
+}
+shown() { drive "status now"; sleep 0.1; tail -1 $work/log | grep -oE "(Ring|Panel)Window" | sort -u | tr '\n' ' ' | sed 's/ $//' }
+field() { drive "status now"; sleep 0.1; grep "^TEXT" $work/log | tail -1 }
+sql() { sqlite3 $db "$1" }
+open_panel="pointer 4071.5 -8500; sleep 0.3; pointer 4036 -8500; click 38 38; sleep 0.6"
+leave="pointer 3000 -8500; sleep 0.7"
+
+stop; mkdir -p $work/data; start
+check "greets at launch" "$(shown)" "RingWindow"
+sleep 2.6
+check "greeting leaves by itself" "$(shown)" ""
+
+drive "pointer 2500 -8500; pointer 2555 -8500; sleep 0.1; pointer 2600 -8500; sleep 0.3"
+check "crossing between displays shows nothing" "$(shown)" ""
+drive "pointer 4071.5 -8500 down; sleep 0.3"
+check "dragging at the edge shows nothing" "$(shown)" ""
+drive "pointer 4000 -8500; pointer 4071.5 -8500; sleep 0.3"
+check "resting at the edge shows the ring" "$(shown)" "RingWindow"
+drive "pointer 4036 -8500; click 38 38; sleep 0.6"
+check "clicking the ring opens the panel" "$(shown)" "PanelWindow"
+
+drive "paste 1. PHQ-9 Perú\n2. APEIM\n3. TRSS\n4. SRQ-13; return; sleep 0.5"
+check "a pasted list becomes tasks" "$(sql "SELECT group_concat(title, '|') FROM (SELECT title FROM tasks ORDER BY position)")" "PHQ-9 Perú|APEIM|TRSS|SRQ-13"
+drive "click 190 122; sleep 0.5; type  v2; return; sleep 0.5"
+check "the first click on a row edits it, caret at the end" "$(sql 'SELECT title FROM tasks WHERE position = 1')" "PHQ-9 Perú v2"
+drive "click 68 198; sleep 0.2; click 68 198; sleep 1.5"
+check "clicking a check again undoes it" "$(sql 'SELECT count(*) FROM tasks WHERE completed_at IS NOT NULL')" "0"
+drive "click 68 198; sleep 1.6"
+check "checking a task" "$(sql 'SELECT title FROM tasks WHERE completed_at IS NOT NULL')" "TRSS"
+drive "hover 190 160; sleep 0.3; click 384 160; sleep 0.5"
+check "deleting a task" "$(sql 'SELECT title FROM tasks WHERE deleted_at IS NOT NULL')" "APEIM"
+drive "cmd z; sleep 0.5"
+check "undoing the deletion" "$(sql 'SELECT count(*) FROM tasks WHERE deleted_at IS NOT NULL')" "0"
+drive "down 190 122; drag 190 132; drag 190 150; drag 190 170; sleep 0.3; up 190 170; sleep 0.5"
+check "dragging reorders" "$(sql "SELECT group_concat(title, '|') FROM (SELECT title FROM tasks WHERE completed_at IS NULL ORDER BY position)")" "APEIM|PHQ-9 Perú v2|SRQ-13"
+drive "hover 190 122; sleep 0.3; click 360 122; sleep 0.5; type Ref. 35; return; sleep 0.4; type half a note; sleep 0.2"
+check "commenting" "$(sql "SELECT c.body || ' on ' || t.title FROM comments c JOIN tasks t ON t.id = c.task_id")" "Ref. 35 on APEIM"
+
+drive "$leave"
+check "moving away closes the panel" "$(shown)" ""
+drive "$open_panel"
+check "an unsent comment is still there, cursor in it" "$(field)" "TEXT half a note {11, 0}"
+drive "esc; sleep 0.4"
+check "Esc closes the row first" "$(shown)" "PanelWindow"
+drive "esc; sleep 0.6"
+check "Esc again closes the panel" "$(shown)" ""
+
+drive "pointer 3000 -8500; $open_panel; click 62 66; sleep 0.5; type Bariatrics hub; return; sleep 0.6; type Tabla 2; return; sleep 0.4"
+check "a new session has its own list" "$(sql "SELECT s.title || ': ' || t.title FROM tasks t JOIN sessions s ON s.id = t.session_id WHERE s.title <> 'My tasks'")" "Bariatrics hub: Tabla 2"
+drive "click 388 66; sleep 0.5; click 384 141; sleep 0.5"
+check "recovering from History" "$(sql 'SELECT count(*) FROM tasks WHERE completed_at IS NOT NULL')" "0"
+
+drive "click 62 66; sleep 0.5; type written just before the crash; return; sleep 0.05"
+stop -9; start
+check "everything survives kill -9" "$(sql 'PRAGMA integrity_check; SELECT count(*) FROM tasks; SELECT title FROM tasks ORDER BY created_at DESC LIMIT 1' | tr '\n' ' ')" "ok 6 written just before the crash "
+check "no errors logged" "$(cat $work/err)" ""
+stop; rm -rf $work
+echo; (( failures == 0 )) && echo "All end-to-end checks passed." || { echo "$failures failed."; exit 1 }

@@ -1,0 +1,6 @@
+.build/
+dist/
+.DS_Store
+
+# Contains text from an unpublished study protocol. Keep local.
+stitch_minimalist_edge_to_do_app/
