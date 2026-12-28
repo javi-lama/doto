@@ -187,8 +187,12 @@ import SwiftUI
         let location = CGPoint(x: point[0], y: window.frame.height - point[1] - (window is PanelWindow ? window.stage.top : 0))
         let time = ProcessInfo.processInfo.systemUptime
         for area in view.trackingAreas {
-            let entered = NSEvent.enterExitEvent(with: .mouseEntered, location: location, modifierFlags: [], timestamp: time, windowNumber: window.windowNumber, context: nil, eventNumber: 0, trackingNumber: Int(bitPattern: Unmanaged.passUnretained(area).toOpaque()), userData: nil)
-            if let entered { (area.owner as? NSResponder)?.mouseEntered(with: entered) }
+            // A real pointer also leaves. Without that, SwiftUI thinks it never moved and ignores the next hover.
+            for type in [NSEvent.EventType.mouseExited, .mouseEntered] {
+                let event = NSEvent.enterExitEvent(with: type, location: type == .mouseExited ? CGPoint(x: -1, y: -1) : location, modifierFlags: [], timestamp: time, windowNumber: window.windowNumber, context: nil, eventNumber: 0, trackingNumber: Int(bitPattern: Unmanaged.passUnretained(area).toOpaque()), userData: nil)
+                guard let event, let owner = area.owner as? NSResponder else { continue }
+                if type == .mouseExited { owner.mouseExited(with: event) } else { owner.mouseEntered(with: event) }
+            }
         }
         let moved = NSEvent.mouseEvent(with: .mouseMoved, location: location, modifierFlags: [], timestamp: time, windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 0, pressure: 0)
         if let moved {
@@ -196,6 +200,7 @@ import SwiftUI
             NSApp.sendEvent(moved)
         }
         print("HOVER areas", view.trackingAreas.count)
+        fflush(stdout)
     }
 
     private static func key(_ characters: String, code: UInt16, flags: NSEvent.ModifierFlags = []) {

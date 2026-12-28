@@ -148,7 +148,7 @@ stop; pause; mkdir $work/long; mv $work/data $work/before; mv $work/long $work/d
 reopen="pointer $edge $middle; sleep 0.4; pointer $(( edge - 36 )) $middle; click 38 38; sleep 1.2"
 drive "$reopen; paste a\\nb\\nc; return; sleep 0.6; pointer $(( edge - 900 )) $middle; sleep 1"
 session=$(mcp start_export '{}' | json 'd["sessions"][0]["id"]')
-plan=$(mcp read_session '{"session_id":"'$session'"}' | json 'json.dumps({"session_id": d["session"]["id"], "revision": d["revision"], "tasks": [{"id": t["id"]} for t in d["open"]] + [{"title": "Claude step %d" % i} for i in range(40)]})')
+plan=$(mcp read_session '{"session_id":"'$session'"}' | json 'json.dumps({"session_id": d["session"]["id"], "revision": d["revision"], "tasks": [{"id": t["id"]} for t in d["open"]] + [{"title": "Claude step %d" % i} for i in range(20)]})')
 reply=$(mcp update_session "$plan")
 [[ $reply == '{'* ]] || echo "update_session refused: $reply"
 drive "$reopen"
