@@ -2,7 +2,20 @@ import DotoCore
 import SwiftUI
 
 enum Field: Hashable {
-    case composer, editor, comment(UUID)
+    case composer(AppModel.Screen), editor(AppModel.Editing), comment(UUID)
+}
+
+extension FocusState<Field?>.Binding {
+    /// Call after ticking or deleting. If that closed the field with the cursor, typing goes on in the composer.
+    @MainActor func leaveClosedField(in model: AppModel) {
+        let isClosed = switch wrappedValue {
+        case .editor: model.editing == nil
+        case .comment(let id): model.expandedTask != id || model.tasks.first { $0.id == id }?.isDone != false
+        case .composer, nil: false
+        }
+        // Next turn, as in `placeCursor`: the closed field leaves first.
+        if isClosed { Task { @MainActor in wrappedValue = .composer(model.screen) } }
+    }
 }
 
 /// The column: three screens side by side in depth, Sessions, then tasks, then History.
@@ -42,7 +55,10 @@ struct PanelView: View {
         .onChange(of: stage.openings) { placeCursor() }
         .onChange(of: model.screen) { placeCursor() }
         .onChange(of: focus) { old, new in
-            if old == .editor, new != .editor { withAnimation(Motion.layout) { model.commitEditing() } }
+            // Only the edit that lost the cursor: going straight to another row has already started a new one.
+            if case .editor(let target) = old, new != old, model.editing == target {
+                withAnimation(Motion.layout) { model.commitEditing() }
+            }
         }
     }
 
@@ -57,7 +73,7 @@ struct PanelView: View {
             } else if model.screen == .tasks, let open = model.expandedTask, model.commentDrafts[open] != nil {
                 focus = .comment(open)
             } else {
-                focus = .composer
+                focus = .composer(model.screen)
             }
         }
     }
@@ -165,7 +181,7 @@ struct Composer: View {
     let prompt: String
     @Binding var text: String
     var focus: FocusState<Field?>.Binding
-    let isActive: Bool
+    let screen: AppModel.Screen
     let submit: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -173,12 +189,12 @@ struct Composer: View {
     @State private var sent = 0
 
     private var isEmpty: Bool { text.allSatisfy(\.isWhitespace) }
-    private var isFocused: Bool { isActive && focus.wrappedValue == .composer }
+    private var isFocused: Bool { focus.wrappedValue == .composer(screen) }
 
     private func send() {
         if !isEmpty { sent += 1 }
         submit()
-        focus.wrappedValue = .composer
+        focus.wrappedValue = .composer(screen)
     }
 
     var body: some View {
@@ -221,15 +237,16 @@ struct Composer: View {
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.ink.opacity(isFocused ? 0 : 0.08), lineWidth: 1).allowsHitTesting(false))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(Theme.spectrum, lineWidth: 1).opacity(isFocused ? 0.55 : 0).animation(Motion.hover, value: isFocused).allowsHitTesting(false))
         .contentShape(Rectangle())
-        .onTapGesture { focus.wrappedValue = .composer }
+        .onTapGesture { focus.wrappedValue = .composer(screen) }
         .padding(8)
         .addsToHeight()
     }
 
-    /// Screens that are off stage must not claim the shared focus value.
-    @ViewBuilder private var field: some View {
-        let field = TextField(prompt, text: $text, prompt: Text(""), axis: .vertical).prompt(prompt, isShown: text.isEmpty).accessibilityLabel(prompt)
-        if isActive { field.focused(focus, equals: .composer) } else { field }
+    /// One field for good, named after its screen. Swapping it for another on each switch left two for a
+    /// moment, and the cursor could stay in the one on its way out: what you typed went nowhere.
+    private var field: some View {
+        TextField(prompt, text: $text, prompt: Text(""), axis: .vertical).prompt(prompt, isShown: text.isEmpty).accessibilityLabel(prompt)
+            .focused(focus, equals: .composer(screen))
     }
 }
 
@@ -259,6 +276,7 @@ extension View {
 struct InlineEditor: View {
     @Bindable var model: AppModel
     var focus: FocusState<Field?>.Binding
+    let target: AppModel.Editing
     let font: Font
     var onSubmit: () -> Void = {}
 
@@ -268,15 +286,19 @@ struct InlineEditor: View {
             .font(font)
             .foregroundStyle(Theme.ink)
             .fixedSize(horizontal: false, vertical: true)
-            .focused(focus, equals: .editor)
+            .focused(focus, equals: .editor(target))
             .accessibilityLabel("Edit")
-            .onAppear { Task { @MainActor in focus.wrappedValue = .editor } }
+            // Gone at once. While it faded, it took the next click and then left with the cursor.
+            .transition(.identity)
+            .onAppear { Task { @MainActor in focus.wrappedValue = .editor(target) } }
             .onSubmit {
                 withAnimation(Motion.layout) {
                     model.commitEditing()
-                    onSubmit()
+                    if model.editing == nil { onSubmit() }
                 }
-                focus.wrappedValue = .composer
+                // Still being edited: saving failed, so the text and the cursor stay.
+                guard model.editing == nil else { return }
+                focus.wrappedValue = .composer(model.screen)
             }
     }
 }

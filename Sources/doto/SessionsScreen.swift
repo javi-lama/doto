@@ -33,7 +33,7 @@ struct SessionsScreen: View {
                     .animation(Motion.layout, value: model.sessions.map(\.id))
                 }
             }
-            Composer(ring: .symbol("plus"), prompt: "New session", text: $model.sessionDraft, focus: focus, isActive: model.screen == .sessions) {
+            Composer(ring: .symbol("plus"), prompt: "New session", text: $model.sessionDraft, focus: focus, screen: .sessions) {
                 model.submitSession()
             }
         }
@@ -55,12 +55,13 @@ private struct SessionRow: View {
             Ring(content: .number(session.openCount), size: 26, isDone: isClear, progress: session.progress)
             VStack(alignment: .leading, spacing: 2) {
                 if isEditing {
-                    InlineEditor(model: model, focus: focus, font: Theme.body.weight(.medium))
+                    InlineEditor(model: model, focus: focus, target: .session(session.id), font: Theme.body.weight(.medium))
                 } else {
                     Text(session.title)
                         .font(Theme.body.weight(.medium))
                         .foregroundStyle(Theme.ink)
                         .lineLimit(2)
+                        .transition(.identity)
                         .accessibilityActions {
                             Button("Open") { model.open(session) }
                             menu
@@ -104,5 +105,8 @@ private struct SessionRow: View {
     }
 
     private func rename() { model.beginEditing(.session(session.id), text: session.title) }
-    private func remove() { withAnimation(Motion.layout) { model.deleteSession(session.id) } }
+    private func remove() {
+        withAnimation(Motion.layout) { model.deleteSession(session.id) }
+        focus.leaveClosedField(in: model)
+    }
 }

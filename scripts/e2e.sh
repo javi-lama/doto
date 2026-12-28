@@ -1,7 +1,8 @@
 #!/bin/zsh
-# Drives the real app end to end and checks what reached the database. Takes about 40 seconds.
+# Drives the real app end to end and checks what reached the database. Takes about a minute.
 # Runs on a fake display with throwaway data: your pointer, keyboard and tasks are not touched.
 # macOS keeps menus on a real screen, so three flash for a moment in a corner.
+# After a failure the folder with the app's log and data is kept, and its path printed.
 # An open menu also takes the keyboard, so the script first waits until you have paused for 3 seconds.
 cd "${0:A:h}/.."
 ./scripts/build.sh --debug || exit 1
@@ -9,10 +10,13 @@ work=$(mktemp -d); app=$PWD/dist/doto-dev.app; db=$work/data/doto.sqlite; failur
 swiftc -O scripts/drive.swift -o $work/drive 2>/dev/null || exit 1
 
 stop() { pkill $1 -x doto-dev; while pgrep -x doto-dev >/dev/null; do sleep 0.1; done; sleep 0.4 }
-start() { : > $work/log; open -g --env DOTO_DRIVE=${1:-1} --env DOTO_DATA_DIR=$work/data --stdout $work/log --stderr $work/err $app; sleep 1 }
+start() { : > $work/log; open -g --env DOTO_DRIVE=${1:-1} --env DOTO_DATA_DIR=$work/data --stdout $work/log --stderr $work/err $app
+  # A first launch can take seconds. Go on once it answers.
+  for i in {1..100}; do drive "status ready"; grep -q "^STATUS" $work/log && break; sleep 0.05; done; sleep 0.5
+}
 drive() { $work/drive "$1" }
 check() { # name, actual, expected
-  if [[ "$2" == "$3" ]]; then echo "ok    $1"; else echo "FAIL  $1\n      got:  $2\n      want: $3"; (( failures++ )); fi
+  if [[ "$2" == "$3" ]]; then echo "ok    $1"; else echo "FAIL  $1\n      got:  $2\n      want: $3"; (( failures++ )); cp $work/log $work/failure-$failures.log; fi
 }
 shown() { drive "status now"; sleep 0.1; tail -1 $work/log | grep -oE "(Ring|Panel)Window" | sort -u | tr '\n' ' ' | sed 's/ $//' }
 field() { drive "status now"; sleep 0.1; grep "^TEXT" $work/log | tail -1 }
@@ -27,6 +31,11 @@ menu() { drive "sleep 0.4; menu"; sleep 0.1; grep "^MENU" $work/log | tail -1 }
 panel() { drive "status now"; sleep 0.1; grep "^PANEL" $work/log | tail -1 }
 listening() { drive "status now"; sleep 0.1; grep "^LISTENING" $work/log | tail -1 }
 sql() { sqlite3 $db "$1" }
+mcp() { # tool, arguments: asks doto-mcp as Claude does, prints what Claude would read
+  print -r -- '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"'$1'","arguments":'$2'}}' |
+    DOTO_DATA_DIR=$work/data $app/Contents/MacOS/doto-mcp | json 'd["result"]["content"][0]["text"]'
+}
+json() { /usr/bin/python3 -c "import json,sys; d=json.load(sys.stdin); print($1)" }
 open_panel="pointer 4071.5 -8500; sleep 0.3; pointer 4036 -8500; click 38 38; sleep 0.6"
 leave="pointer 3000 -8500; sleep 1"
 
@@ -56,8 +65,8 @@ drive "click 68 198; sleep 1.6"
 check "checking a task" "$(sql 'SELECT title FROM tasks WHERE completed_at IS NOT NULL')" "TRSS"
 drive "hover 190 160; sleep 0.3; click 384 160; sleep 0.5"
 check "deleting a task" "$(sql 'SELECT title FROM tasks WHERE deleted_at IS NOT NULL')" "APEIM"
-drive "cmd z; sleep 0.5"
-check "undoing the deletion" "$(sql 'SELECT count(*) FROM tasks WHERE deleted_at IS NOT NULL')" "0"
+drive "capscmd z; sleep 0.5"
+check "undoing the deletion, even with Caps Lock on" "$(sql 'SELECT count(*) FROM tasks WHERE deleted_at IS NOT NULL')" "0"
 drive "down 190 122; drag 190 132; drag 190 150; drag 190 170; sleep 0.3; up 190 170; sleep 0.5"
 check "dragging reorders" "$(sql "SELECT group_concat(title, '|') FROM (SELECT title FROM tasks WHERE completed_at IS NULL ORDER BY position)")" "APEIM|PHQ-9 Perú v2|SRQ-13"
 drive "hover 190 122; sleep 0.3; click 360 122; sleep 0.5; type Ref. 35; return; sleep 0.4"
@@ -85,6 +94,8 @@ check "Esc again closes the panel" "$(shown)" ""
 
 drive "pointer 3000 -8500; $open_panel; click 62 66; sleep 0.5; type Bariatrics hub; return; sleep 0.6; type Tabla 2; return; sleep 0.4"
 check "a new session has its own list" "$(sql "SELECT s.title || ': ' || t.title FROM tasks t JOIN sessions s ON s.id = t.session_id WHERE s.title <> 'My tasks'")" "Bariatrics hub: Tabla 2"
+drive "click 62 66; sleep 0.1; boxes; sleep 0.5; click 190 183; sleep 0.1; boxes; sleep 0.6"
+check "only one text box can hold the cursor while screens change" "$(grep "^BOXES" $work/log | tail -2 | tr '\n' ' ')" "BOXES 1 BOXES 1 "
 drive "click 388 66; sleep 0.5; click 384 141; sleep 0.5"
 check "recovering from History" "$(sql 'SELECT count(*) FROM tasks WHERE completed_at IS NOT NULL')" "0"
 
@@ -104,17 +115,67 @@ drive "pointer 3900 -8048; sleep 0.05"
 check "clicks beside the panel are not taken" "$(panel)" "PANEL 0 926 of 926 clicks=false"
 stop
 
+# Claude saves while doto runs. Starts from no tasks, so the rows are at known places.
+mv $work/data $work/before; mkdir $work/data; start; sleep 2.6
+drive "$open_panel; type objective; return; type Send to co-authors; return; sleep 0.5; $leave"
+session=$(mcp start_export '{}' | json 'd["sessions"][0]["id"]')
+plan=$(mcp read_session '{"session_id":"'$session'"}' | json 'json.dumps({"session_id": d["session"]["id"], "revision": d["revision"], "tasks": [{"title": "Open the template"}, {"id": d["open"][0]["id"], "title": "Write the objective"}, {"id": d["open"][1]["id"]}]})')
+reply=$(mcp update_session "$plan")
+[[ $reply == '{'* ]] || echo "update_session refused: $reply"  # A saved session comes back as JSON.
+drive "pointer 4071.5 -8500; sleep 0.3; speech"; sleep 0.1
+check "the ring counts what Claude added" "$(grep -o "Open doto, [0-9]* tasks left" $work/log | tail -1)" "Open doto, 3 tasks left"
+drive "pointer 4036 -8500; click 38 38; sleep 0.6; click 190 122; sleep 0.5"
+check "the panel shows Claude's new task first" "$(field)" "TEXT Open the template {17, 0}"
+drive "esc; sleep 0.4; click 190 160; sleep 0.5"
+check "and the reworded task second" "$(field)" "TEXT Write the objective {19, 0}"
+check "with the old words as a comment" "$(sql "SELECT c.body || ' on ' || t.title FROM comments c JOIN tasks t ON t.id = c.task_id")" "Was: objective on Write the objective"
+
+# Typing must always go somewhere: a field that closes may not take the cursor or the next click with it.
+stop; rm -rf $work/data; mkdir $work/data; start; sleep 2.6
+open_tasks() { sql "SELECT group_concat(title, '|') FROM (SELECT title FROM tasks WHERE completed_at IS NULL AND deleted_at IS NULL ORDER BY position)" }
+drive "$open_panel; paste a\\nb\\nc\\nd; return; sleep 0.8; click 190 160; sleep 0.5; type 2; click 190 122; sleep 0.5; type 1; return; sleep 0.3"
+check "clicking from one edit straight to another keeps both" "$(open_tasks)" "a1|b2|c|d"
+drive "click 190 122; sleep 0.5; type x; return; sleep 0.3"
+check "a row can be edited again right after Return" "$(open_tasks)" "a1x|b2|c|d"
+drive "click 190 122; sleep 0.5; click 68 122; sleep 0.5; type e; return; sleep 1.4"
+check "after ticking the row being edited, typing adds a task" "$(open_tasks)" "b2|c|d|e"
+drive "click 190 160; sleep 0.5; type 3; hover 190 122; sleep 0.3; click 384 122; sleep 0.5; type f; return; sleep 0.5"
+check "after deleting a row while editing another, too" "$(open_tasks)" "c3|d|e|f"
+stop; rm -rf $work/data; mv $work/before $work/data
+
 # macOS neither scrolls nor cuts slides short on a display nobody can see, so these need the real one.
-# The panel appears for about four seconds, once you have paused.
+# The panel appears twice, for a few seconds each, once you have paused.
 pause; start onscreen; sleep 2.6
 read edge middle <<< $(osascript -l JavaScript -e 'ObjC.import("AppKit"); const f = $.NSScreen.screens.js.map(s => s.frame).sort((a, b) => b.origin.x + b.size.width - a.origin.x - a.size.width)[0]; `${f.origin.x + f.size.width - 0.5} ${f.origin.y + f.size.height / 2}`')
 drive "pointer $edge $middle; sleep 0.4; pointer $(( edge - 36 )) $middle; click 38 38; sleep 0.8; scroll -200; sleep 0.4; scroll 5; sleep 0.4"
 scrolls=($(grep "^SCROLL" $work/log | awk '{print $2 - $4}'))
 check "a long list scrolls to its end and back" "$scrolls" "0 -50"
+# Where the list stands now, without moving it.
+position() { drive "scroll 0; sleep 0.4"; grep "^SCROLL" $work/log | tail -1 | awk '{print ($4 > 0 && $2 == 0) ? "top" : ($4 > 0 && $2 == $4) ? "end" : $2 " of " $4}' }
+drive "scroll 200; sleep 0.4; paste added by hand; return; sleep 1"
+check "a task you add takes the long list to its end" "$(position)" "end"
 drive "pointer $(( edge - 300 )) $middle; sleep 0.05; pointer $(( edge - 900 )) $middle; sleep 0.35"
 check "after a fast exit the panel is still sliding out" "$(shown)" "PanelWindow"
 sleep 1
 check "and then it is gone" "$(shown)" ""
 check "no errors logged" "$(cat $work/err)" ""
-stop; rm -rf $work
-echo; (( failures == 0 )) && echo "All end-to-end checks passed." || { echo "$failures failed."; exit 1 }
+
+# Claude saves a long list while the panel is closed. It starts short, so the panel also has to grow as it opens.
+stop; pause; mkdir $work/long; mv $work/data $work/before; mv $work/long $work/data; start onscreen; sleep 2.6
+# Waits for the ring: now and then the first message arrives late, and a pointer that is gone at once shows nothing.
+reopen() {
+  drive "pointer $edge $middle"
+  for i in {1..10}; do [[ $(shown) == RingWindow ]] && break; sleep 0.1; done
+  drive "sleep 0.2; pointer $(( edge - 36 )) $middle; click 38 38; sleep 1.2"
+}
+reopen; drive "paste a\\nb\\nc; return; sleep 0.6; pointer $(( edge - 900 )) $middle; sleep 1"
+session=$(mcp start_export '{}' | json 'd["sessions"][0]["id"]')
+plan=$(mcp read_session '{"session_id":"'$session'"}' | json 'json.dumps({"session_id": d["session"]["id"], "revision": d["revision"], "tasks": [{"id": t["id"]} for t in d["open"]] + [{"title": "Claude step %d" % i} for i in range(20)]})')
+reply=$(mcp update_session "$plan")
+[[ $reply == '{'* ]] || echo "update_session refused: $reply"
+reopen
+check "a long list from Claude opens at its top" "$(position)" "top"
+check "no errors logged while Claude saved" "$(cat $work/err)" ""
+stop
+echo; (( failures == 0 )) || { echo "$failures failed. Logs: $work"; exit 1 }
+rm -rf $work; echo "All end-to-end checks passed."

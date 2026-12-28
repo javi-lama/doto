@@ -5,15 +5,22 @@ import Foundation
 /// Deleting marks rows with a shared `deletion_id`, so a deletion can be undone as a unit.
 /// `purgeDeleted` erases them for good.
 public final class Store {
-    private let db: Database
-    private let now: () -> Date
+    let db: Database
+    let now: () -> Date
     private let calendar: Calendar
 
-    public init(path: String, now: @escaping () -> Date = Date.init, calendar: Calendar = .current) throws {
+    /// `existing` is for the connector: the file belongs to the app, so it is never created or migrated.
+    public init(path: String, existing: Bool = false, now: @escaping () -> Date = Date.init, calendar: Calendar = .autoupdatingCurrent) throws {
         self.now = now
         self.calendar = calendar
-        db = try Database(path: path)
-        try migrate()
+        if existing, !FileManager.default.fileExists(atPath: path) { throw PlanError.notSetUp }
+        db = try Database(path: path, create: !existing)
+        // Before the pragmas below, which can write to the file.
+        if !existing {
+            try migrate()
+        } else if try version() != Self.migrations.count {
+            throw PlanError.differentVersion
+        }
         // WAL survives a crash or a kill; secure_delete overwrites erased text with zeros.
         try db.script("PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;")
     }
@@ -55,8 +62,12 @@ public final class Store {
         """,
     ]
 
+    private func version() throws -> Int {
+        try db.rows("PRAGMA user_version") { $0.int(0) }.first ?? 0
+    }
+
     private func migrate() throws {
-        let version = try db.rows("PRAGMA user_version") { $0.int(0) }.first ?? 0
+        let version = try version()
         guard version <= Self.migrations.count else {
             throw DatabaseError(message: "These tasks were saved by a newer version of doto.")
         }
@@ -133,8 +144,9 @@ public final class Store {
         try change("UPDATE tasks SET completed_at = ? WHERE id = ?", .date(done ? now() : nil), .id(id))
     }
 
-    /// Puts an open task at `index` among the open tasks of its session.
-    public func moveTask(_ id: UUID, to index: Int) throws {
+    /// Puts an open task right after another one of its session, or first. Named by id, not by place:
+    /// Claude may have added tasks that are not on screen yet.
+    public func moveTask(_ id: UUID, after previous: UUID?) throws {
         try db.transaction {
             let siblings = try db.rows("""
                 SELECT id, position FROM tasks
@@ -143,7 +155,8 @@ public final class Store {
                 """, .id(id)) { (id: try $0.id(0), position: $0.real(1)) }
             var order = siblings.map(\.id)
             guard let from = order.firstIndex(of: id) else { throw DatabaseError(message: "That task no longer exists.") }
-            order.insert(order.remove(at: from), at: min(max(index, 0), order.count))
+            order.remove(at: from)
+            order.insert(id, at: previous.flatMap(order.firstIndex).map { $0 + 1 } ?? 0)
             // Reuse the same positions, so checked tasks still return to where they were.
             for (sibling, slot) in zip(order, siblings) {
                 try db.run("UPDATE tasks SET position = ? WHERE id = ?", .real(slot.position), .id(sibling))

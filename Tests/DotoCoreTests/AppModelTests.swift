@@ -35,6 +35,49 @@ import Testing
         #expect(model.tasks.isEmpty)
     }
 
+    @Test func theRingCountsTasksAddedByClaude() throws {
+        let claude = try Store(path: f.path, existing: true)
+        try claude.addTasks(["a", "b"], to: try #require(model.current).id)
+        model.ringWillShow()
+        #expect(model.current?.openCount == 2)
+    }
+
+    @Test func onlyTheUsersOwnActionsPutATaskAtTheEnd() throws {
+        add("a", "b")
+        let mine = model.appendedByUser
+        #expect(mine == 2)
+        let claude = try Store(path: f.path, existing: true)
+        try claude.addTasks(["from Claude"], to: try #require(model.current).id)
+        model.panelWillOpen()
+        #expect(titles == ["a", "b", "from Claude"])
+        #expect(model.appendedByUser == mine)
+        try claude.addTasks(["more from Claude"], to: try #require(model.current).id)
+        model.toggle(model.tasks[0])
+        #expect(titles.last == "more from Claude")
+        #expect(model.appendedByUser == mine)
+        add("c")
+        #expect(model.appendedByUser == mine + 1)
+    }
+
+    @Test func undoingPutsATaskAtTheEndOnlyIfItWasLast() throws {
+        add("a", "b", "c")
+        let added = model.appendedByUser
+        model.deleteTask(model.tasks[1].id)
+        model.undo()
+        #expect(titles == ["a", "b", "c"])
+        #expect(model.appendedByUser == added)
+        model.deleteTask(model.tasks[2].id)
+        model.undo()
+        #expect(titles == ["a", "b", "c"])
+        #expect(model.appendedByUser == added + 1)
+        // Claude's task, not the one brought back, is what is new at the end.
+        model.deleteTask(model.tasks[0].id)
+        try Store(path: f.path, existing: true).addTasks(["from Claude"], to: try #require(model.current).id)
+        model.undo()
+        #expect(titles == ["a", "b", "c", "from Claude"])
+        #expect(model.appendedByUser == added + 1)
+    }
+
     @Test func aDeletedStarterSessionDoesNotComeBack() throws {
         model.deleteSession(try #require(model.current).id)
         let again = try relaunched()
@@ -121,6 +164,50 @@ import Testing
         model.panelDidClose()
         #expect(model.editing == nil)
         #expect(try relaunched().tasks.map(\.title) == ["new"])
+    }
+
+    @Test func anUntouchedEditDoesNotUndoClaudesRewording() throws {
+        add("objective")
+        let task = model.tasks[0]
+        model.beginEditing(.task(task.id), text: task.title)
+        let claude = try Store(path: f.path, existing: true)
+        let seen = try claude.snapshot(of: task.sessionID)
+        _ = try claude.update(seen.id, from: seen.revision, to: [.existing(task.id, rewording: "Write the objective")])
+        model.panelDidClose()
+        #expect(model.editing == nil)
+        #expect(titles == ["Write the objective"])
+        #expect(try relaunched().tasks.map(\.title) == ["Write the objective"])
+    }
+
+    @Test func anUntouchedEditOfACommentOrASessionNameWritesNothing() throws {
+        add("a")
+        let claude = try Store(path: f.path, existing: true)
+        let task = model.tasks[0].id
+        model.commentDrafts[task] = "old note"
+        model.submitComment(to: task)
+        let comment = model.tasks[0].comments[0]
+        model.beginEditing(.comment(comment.id), text: comment.body)
+        try claude.editComment(comment.id, to: "new note")
+        model.commitEditing()
+        #expect(model.tasks[0].comments.map(\.body) == ["new note"])
+
+        let session = try #require(model.current)
+        model.beginEditing(.session(session.id), text: session.title)
+        try claude.renameSession(session.id, to: "Abstract")
+        model.commitEditing()
+        #expect(model.current?.title == "Abstract")
+    }
+
+    @Test func aTypedEditWinsOverClaudesRewording() throws {
+        add("objective")
+        let task = model.tasks[0]
+        model.beginEditing(.task(task.id), text: task.title)
+        let claude = try Store(path: f.path, existing: true)
+        let seen = try claude.snapshot(of: task.sessionID)
+        _ = try claude.update(seen.id, from: seen.revision, to: [.existing(task.id, rewording: "Write the objective")])
+        model.editingText = "My objective"
+        model.panelDidClose()
+        #expect(titles == ["My objective"])
     }
 
     @Test func startingAnotherEditSavesTheFirst() {
@@ -255,6 +342,207 @@ import Testing
         #expect(model.sessions.map(\.openCount) == [1])
         model.open(model.sessions[0])
         #expect(titles == ["a"])
+    }
+
+    // MARK: What the user typed is never lost
+
+    @Test func deletingAnotherTaskKeepsTheEditInProgress() {
+        add("a", "b")
+        let a = model.tasks[0].id
+        model.expand(a)
+        model.beginEditing(.task(a), text: "a")
+        model.editingText = "a, in more detail"
+        model.deleteTask(model.tasks[1].id)
+        #expect(titles == ["a, in more detail"])
+    }
+
+    @Test func deletingTheTaskBeingEditedDropsItsEdit() {
+        add("a")
+        let a = model.tasks[0].id
+        model.beginEditing(.task(a), text: "a")
+        model.editingText = "changed"
+        model.deleteTask(a)
+        #expect(model.editing == nil)
+        model.undo()
+        #expect(titles == ["a"])
+    }
+
+    @Test func anEditThatCouldNotBeSavedIsStillThere() throws {
+        add("a", "b")
+        let a = model.tasks[0].id
+        model.beginEditing(.task(a), text: "a")
+        model.editingText = "long and careful"
+        try f.store.db.script("CREATE TRIGGER full BEFORE UPDATE ON tasks BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+        model.commitEditing()
+        #expect(model.toast?.isError == true)
+        // Neither closing the panel nor clicking another row may throw it away.
+        model.panelDidClose()
+        model.beginEditing(.task(model.tasks[1].id), text: "b")
+        #expect(model.editing == .task(a) && model.editingText == "long and careful")
+        try f.store.db.script("DROP TRIGGER full")
+        model.commitEditing()
+        #expect(titles == ["long and careful", "b"])
+        #expect(model.editing == nil)
+    }
+
+    private func breakSaving() throws {
+        for table in ["tasks", "comments", "sessions"] {
+            try f.store.db.script("CREATE TRIGGER full_\(table) BEFORE UPDATE ON \(table) BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+        }
+    }
+    private func repairSaving() throws { for t in ["tasks", "comments", "sessions"] { try f.store.db.script("DROP TRIGGER full_\(t)") } }
+
+    @Test func reopeningARowAfterAFailedSaveShowsWhatWasTyped() throws {
+        add("a", "b")
+        let (a, b) = (model.tasks[0].id, model.tasks[1].id)
+        model.editTask(a)
+        model.editingText = "long and careful"
+        try breakSaving()
+        model.commitEditing()
+        model.editTask(b)
+        #expect(model.editing == .task(a) && model.editingText == "long and careful")
+        try repairSaving()
+        model.editTask(a)
+        #expect(model.editing == .task(a) && model.editingText == "long and careful")
+        model.editTask(b)
+        model.editTask(a)
+        #expect(model.editingText == "long and careful")
+        model.editingText += "!"
+        model.commitEditing()
+        #expect(titles == ["long and careful!", "b"])
+        #expect(model.toast == nil, "the old error must not stay once everything is saved")
+    }
+
+    /// The save fails, the tick would work: the row would leave with the text still in it.
+    @Test func aRowWithUnsavedTextIsNotTicked() throws {
+        add("a", "b")
+        let a = model.tasks[0]
+        model.editTask(a.id)
+        model.editingText = "typed"
+        try f.store.db.script("CREATE TRIGGER full BEFORE UPDATE OF title ON tasks BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+        model.toggle(a)
+        #expect(!model.tasks[0].isDone && model.editingText == "typed" && model.toast?.isError == true)
+        model.toggle(model.tasks[1])
+        #expect(model.tasks[1].isDone, "another row can still be ticked")
+        try f.store.db.script("DROP TRIGGER full")
+        model.toggle(a)
+        later.runAll()
+        #expect(titles == [])
+        #expect(try f.store.history().map(\.task.title).sorted() == ["b", "typed"])
+    }
+
+    @Test func aFailedDeletionKeepsWhatWasTyped() throws {
+        add("a")
+        let a = model.tasks[0].id
+        model.commentDrafts[a] = "note"
+        model.submitComment(to: a)
+        let comment = model.tasks[0].comments[0].id
+        let session = try #require(model.current).id
+        let edits: [(AppModel.Editing, () -> Void)] = [(.task(a), { model.deleteTask(a) }), (.comment(comment), { model.deleteComment(comment) }), (.session(session), { model.deleteSession(session) })]
+        for (target, delete) in edits {
+            model.beginEditing(target, text: "old")
+            model.editingText = "typed"
+            try breakSaving()
+            delete()
+            #expect(model.editing == target && model.editingText == "typed")
+            try repairSaving()
+            model.cancelEditing()
+        }
+    }
+
+    /// The save of a failed, so the edit is still on a while b is the open row.
+    @Test func deletingTheOpenRowKeepsAnEditOfAnother() throws {
+        add("a", "b")
+        let (a, b) = (model.tasks[0].id, model.tasks[1].id)
+        model.editTask(a)
+        model.editingText = "typed"
+        try breakSaving()
+        model.expand(b)
+        try repairSaving()
+        model.deleteTask(b)
+        #expect(titles == ["typed"])
+    }
+
+    @Test func deletingATaskDropsTheEditOfItsComment() throws {
+        add("a", "b")
+        let a = model.tasks[0].id
+        model.commentDrafts[a] = "note"
+        model.submitComment(to: a)
+        model.beginEditing(.comment(model.tasks[0].comments[0].id), text: "note")
+        model.editingText = "changed"
+        model.deleteTask(a)
+        #expect(model.editing == nil)
+        model.undo()
+        #expect(model.tasks[0].comments.map(\.body) == ["note"])
+    }
+
+    @Test func nothingButInvisibleCharactersIsNothing() {
+        add("a", "\0", " \0\n\0 ")
+        let a = model.tasks[0].id
+        model.commentDrafts[a] = "\0"
+        model.submitComment(to: a)
+        model.editTask(a)
+        model.editingText = "\0"
+        model.commitEditing()
+        #expect(titles == ["a"] && model.tasks[0].comments.isEmpty)
+    }
+
+    @Test func aDropSkipsRowsJustChecked() {
+        add("a", "b", "c", "d")
+        model.toggle(model.tasks[1])
+        model.beginReordering()
+        model.endReordering(model.tasks[3].id, at: 2)
+        #expect(titles == ["a", "d", "c"])
+    }
+
+    @Test func aFailedUndoCanBeTriedAgain() throws {
+        add("a")
+        model.deleteTask(model.tasks[0].id)
+        try f.store.db.script("CREATE TRIGGER full BEFORE UPDATE ON tasks BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+        model.undo()
+        #expect(titles == [] && model.toast?.isError == true && model.toast?.canUndo == true)
+        try f.store.db.script("DROP TRIGGER full")
+        model.undo()
+        #expect(titles == ["a"])
+    }
+
+    @Test func clearingATitleShowsWhatClaudeSavedMeanwhile() throws {
+        add("a")
+        let a = model.tasks[0].id
+        model.beginEditing(.task(a), text: "a")
+        try Store(path: f.path, existing: true).renameTask(a, to: "from Claude")
+        model.editingText = "  "
+        model.commitEditing()
+        #expect(titles == ["from Claude"])
+    }
+
+    /// An open row that is gone would swallow the next Esc, and its draft would take the cursor nowhere.
+    @Test func aRowThatIsGoneIsNoLongerOpen() {
+        add("a")
+        let task = model.tasks[0]
+        model.toggle(task)
+        model.expand(task.id)
+        later.runAll()
+        #expect(titles == [])
+        #expect(model.expandedTask == nil)
+    }
+
+    @Test func textAfterANulIsKept() {
+        model.taskDraft = "dose\0 5 mg"
+        model.submitTask()
+        #expect(titles == ["dose 5 mg"])
+    }
+
+    /// The panel shows a, b, c. Claude puts x and y first, then the user drops c between a and b.
+    @Test func aDropLandsBetweenTheRowsOnScreen() throws {
+        add("a", "b", "c")
+        let id = try #require(model.current).id
+        let claude = try Store(path: f.path, existing: true)
+        let now = try claude.snapshot(of: id)
+        _ = try claude.update(id, from: now.revision, to: [.new(NewTask(title: "x")), .new(NewTask(title: "y"))] + now.open.map { .existing($0.id, rewording: nil) })
+        model.beginReordering()
+        model.endReordering(model.tasks[2].id, at: 1)
+        #expect(titles == ["x", "y", "a", "c", "b"])
     }
 
     /// doto stays open for days, so opening the panel has to notice a new day.

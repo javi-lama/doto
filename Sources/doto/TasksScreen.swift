@@ -24,7 +24,7 @@ struct TasksScreen: View {
             TaskList(model: model, focus: focus)
                 .id(model.current?.id)
                 .overlay { if model.tasks.isEmpty { empty } }
-            Composer(ring: .number(model.tasks.count + 1), prompt: "New task", text: $model.taskDraft, focus: focus, isActive: model.screen == .tasks) {
+            Composer(ring: .number(model.tasks.count + 1), prompt: "New task", text: $model.taskDraft, focus: focus, screen: .tasks) {
                 withAnimation(Motion.layout) { model.submitTask() }
             }
         }
@@ -110,8 +110,11 @@ private struct TaskList: View {
                 let added = new.filter { !old.contains($0) }
                 // Everything is new when the session changes, and then nothing is.
                 fresh = added.count < new.count || old.isEmpty ? Dictionary(uniqueKeysWithValues: added.enumerated().map { ($1, $0) }) : [:]
-                guard new.count > old.count, let last = new.last, !old.contains(last) else { return }
+            }
+            .onChange(of: model.appendedByUser) {
                 followsEndUntil = .now + 0.8
+                // A full panel does not grow, and its list may have changed size before this ran.
+                withAnimation(Motion.layout) { scroller.scrollTo(ScrollContent.id, anchor: .bottom) }
             }
         }
     }

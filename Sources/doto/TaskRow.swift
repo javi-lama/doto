@@ -19,6 +19,7 @@ struct TaskRow: View {
         HStack(alignment: .top, spacing: 10) {
             Button {
                 withAnimation(Motion.layout) { model.toggle(task) }
+                focus.leaveClosedField(in: model)
             } label: {
                 Ring(content: .number(number), isDone: task.isDone, invitesCheck: ringIsHovered && !task.isDone)
                     .animation(Motion.press, value: ringIsHovered)
@@ -50,13 +51,14 @@ struct TaskRow: View {
 
     @ViewBuilder private var title: some View {
         if isEditingTitle {
-            InlineEditor(model: model, focus: focus, font: Theme.body) { model.expand(nil) }
+            InlineEditor(model: model, focus: focus, target: .task(task.id), font: Theme.body) { model.expand(nil) }
         } else {
             Text(task.title)
                 .font(Theme.body)
                 .textRenderer(Strike(progress: task.isDone ? 1 : 0, colour: Theme.quiet))
                 .foregroundStyle(task.isDone ? Theme.quiet : Theme.ink)
                 .fixedSize(horizontal: false, vertical: true)
+                .transition(.identity)
         }
     }
 
@@ -118,10 +120,13 @@ struct TaskRow: View {
     }
 
     @ViewBuilder private var menu: some View {
-        Button("Edit") { edit() }
-        Button("Comment") { comment() }
-        if number > 1 { Button("Move to Top") { withAnimation(Motion.layout) { model.endReordering(task.id, at: 0) } } }
-        Divider()
+        // A checked row is on its way out.
+        if !task.isDone {
+            Button("Edit") { edit() }
+            Button("Comment") { comment() }
+            if number > 1 { Button("Move to Top") { withAnimation(Motion.layout) { model.endReordering(task.id, at: 0) } } }
+            Divider()
+        }
         Button("Delete", role: .destructive) { remove() }
     }
 
@@ -133,10 +138,7 @@ struct TaskRow: View {
 
     private func edit() {
         guard !task.isDone else { return }
-        withAnimation(Motion.layout) {
-            model.expand(task.id)
-            model.beginEditing(.task(task.id), text: task.title)
-        }
+        withAnimation(Motion.layout) { model.editTask(task.id) }
     }
 
     private func comment() {
@@ -146,6 +148,7 @@ struct TaskRow: View {
 
     private func remove() {
         withAnimation(Motion.layout) { model.deleteTask(task.id) }
+        focus.leaveClosedField(in: model)
     }
 }
 
@@ -172,13 +175,14 @@ private struct CommentRow: View {
         HStack(alignment: .top, spacing: 8) {
             Capsule().fill(Theme.accent.opacity(0.45)).frame(width: 2)
             if model.editing == .comment(comment.id) {
-                InlineEditor(model: model, focus: focus, font: Theme.small)
+                InlineEditor(model: model, focus: focus, target: .comment(comment.id), font: Theme.small)
             } else {
                 Text(comment.body)
                     .font(Theme.small)
                     .foregroundStyle(Theme.quiet)
                     .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .transition(.identity)
                     .contentShape(Rectangle())
                     .onTapGesture { model.beginEditing(.comment(comment.id), text: comment.body) }
                     .accessibilityAction(named: "Edit") { model.beginEditing(.comment(comment.id), text: comment.body) }

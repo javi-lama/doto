@@ -10,8 +10,8 @@ public struct DatabaseError: Error, LocalizedError {
 final class Database {
     private var handle: OpaquePointer?
 
-    init(path: String) throws {
-        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX
+    init(path: String, create: Bool = true) throws {
+        let flags = SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX | (create ? SQLITE_OPEN_CREATE : 0)
         let status = sqlite3_open_v2(path, &handle, flags, nil)
         guard status == SQLITE_OK else {
             let error = DatabaseError(message: message)
@@ -52,8 +52,9 @@ final class Database {
         defer { sqlite3_finalize(statement) }
         for (index, value) in values.enumerated() {
             let position = Int32(index + 1)
+            // Text ends at the first NUL for SQLite, which would drop the rest without a word.
             let status = switch value {
-            case .text(let text): sqlite3_bind_text(statement, position, text, -1, Self.copy)
+            case .text(let text): sqlite3_bind_text(statement, position, text.replacing("\0", with: ""), -1, Self.copy)
             case .real(let number): sqlite3_bind_double(statement, position, number)
             case .null: sqlite3_bind_null(statement, position)
             }
