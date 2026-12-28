@@ -33,7 +33,7 @@ struct SessionsScreen: View {
                     .animation(Motion.layout, value: model.sessions.map(\.id))
                 }
             }
-            Composer(ring: .symbol("plus"), prompt: "New session", text: $model.sessionDraft, focus: focus, isActive: model.screen == .sessions) {
+            Composer(ring: .symbol("plus"), prompt: "New session", text: $model.sessionDraft, focus: focus, screen: .sessions) {
                 model.submitSession()
             }
         }

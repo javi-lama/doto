@@ -91,6 +91,8 @@ check "Esc again closes the panel" "$(shown)" ""
 
 drive "pointer 3000 -8500; $open_panel; click 62 66; sleep 0.5; type Bariatrics hub; return; sleep 0.6; type Tabla 2; return; sleep 0.4"
 check "a new session has its own list" "$(sql "SELECT s.title || ': ' || t.title FROM tasks t JOIN sessions s ON s.id = t.session_id WHERE s.title <> 'My tasks'")" "Bariatrics hub: Tabla 2"
+drive "click 62 66; sleep 0.1; boxes; sleep 0.5; click 190 183; sleep 0.1; boxes; sleep 0.6"
+check "only one text box can hold the cursor while screens change" "$(grep "^BOXES" $work/log | tail -2 | tr '\n' ' ')" "BOXES 1 BOXES 1 "
 drive "click 388 66; sleep 0.5; click 384 141; sleep 0.5"
 check "recovering from History" "$(sql 'SELECT count(*) FROM tasks WHERE completed_at IS NOT NULL')" "0"
 

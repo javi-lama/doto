@@ -24,7 +24,7 @@ struct TasksScreen: View {
             TaskList(model: model, focus: focus)
                 .id(model.current?.id)
                 .overlay { if model.tasks.isEmpty { empty } }
-            Composer(ring: .number(model.tasks.count + 1), prompt: "New task", text: $model.taskDraft, focus: focus, isActive: model.screen == .tasks) {
+            Composer(ring: .number(model.tasks.count + 1), prompt: "New task", text: $model.taskDraft, focus: focus, screen: .tasks) {
                 withAnimation(Motion.layout) { model.submitTask() }
             }
         }

@@ -73,6 +73,11 @@ import SwiftUI
             guard let menu, let index = menu.items.firstIndex(where: { $0.title == rest }) else { return print("NO ITEM \(rest)") }
             menu.cancelTrackingWithoutAnimation()
             menu.performActionForItem(at: index)
+        case "boxes":
+            // How many text fields could hold the cursor now.
+            func count(_ view: NSView) -> Int { ((view as? NSTextField)?.isEnabled == true ? 1 : 0) + view.subviews.map(count).reduce(0, +) }
+            print("BOXES", window?.contentView.map(count) ?? 0)
+            fflush(stdout)
         case "closemenu": menu?.cancelTrackingWithoutAnimation()
         case "access":
             access.reduceMotion = rest.contains("motion")
