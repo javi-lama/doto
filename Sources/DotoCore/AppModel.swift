@@ -13,7 +13,7 @@ public struct Toast: Equatable, Sendable, Identifiable {
 @MainActor @Observable public final class AppModel {
     public enum Screen: Equatable, Sendable { case sessions, tasks, history }
 
-    public enum Editing: Equatable, Sendable {
+    public enum Editing: Hashable, Sendable {
         case session(UUID), task(UUID), comment(UUID)
     }
 

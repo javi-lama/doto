@@ -10,7 +10,10 @@ work=$(mktemp -d); app=$PWD/dist/doto-dev.app; db=$work/data/doto.sqlite; failur
 swiftc -O scripts/drive.swift -o $work/drive 2>/dev/null || exit 1
 
 stop() { pkill $1 -x doto-dev; while pgrep -x doto-dev >/dev/null; do sleep 0.1; done; sleep 0.4 }
-start() { : > $work/log; open -g --env DOTO_DRIVE=${1:-1} --env DOTO_DATA_DIR=$work/data --stdout $work/log --stderr $work/err $app; sleep 1 }
+start() { : > $work/log; open -g --env DOTO_DRIVE=${1:-1} --env DOTO_DATA_DIR=$work/data --stdout $work/log --stderr $work/err $app
+  # A first launch can take seconds. Go on once it answers.
+  for i in {1..100}; do drive "status ready"; grep -q "^STATUS" $work/log && break; sleep 0.05; done; sleep 0.5
+}
 drive() { $work/drive "$1" }
 check() { # name, actual, expected
   if [[ "$2" == "$3" ]]; then echo "ok    $1"; else echo "FAIL  $1\n      got:  $2\n      want: $3"; (( failures++ )); cp $work/log $work/failure-$failures.log; fi
@@ -126,6 +129,18 @@ check "the panel shows Claude's new task first" "$(field)" "TEXT Open the templa
 drive "esc; sleep 0.4; click 190 160; sleep 0.5"
 check "and the reworded task second" "$(field)" "TEXT Write the objective {19, 0}"
 check "with the old words as a comment" "$(sql "SELECT c.body || ' on ' || t.title FROM comments c JOIN tasks t ON t.id = c.task_id")" "Was: objective on Write the objective"
+
+# Typing must always go somewhere: a field that closes may not take the cursor or the next click with it.
+stop; rm -rf $work/data; mkdir $work/data; start; sleep 2.6
+open_tasks() { sql "SELECT group_concat(title, '|') FROM (SELECT title FROM tasks WHERE completed_at IS NULL AND deleted_at IS NULL ORDER BY position)" }
+drive "$open_panel; paste a\\nb\\nc\\nd; return; sleep 0.8; click 190 160; sleep 0.5; type 2; click 190 122; sleep 0.5; type 1; return; sleep 0.3"
+check "clicking from one edit straight to another keeps both" "$(open_tasks)" "a1|b2|c|d"
+drive "click 190 122; sleep 0.5; type x; return; sleep 0.3"
+check "a row can be edited again right after Return" "$(open_tasks)" "a1x|b2|c|d"
+drive "click 190 122; sleep 0.5; click 68 122; sleep 0.5; type e; return; sleep 1.4"
+check "after ticking the row being edited, typing adds a task" "$(open_tasks)" "b2|c|d|e"
+drive "click 190 160; sleep 0.5; type 3; hover 190 122; sleep 0.3; click 384 122; sleep 0.5; type f; return; sleep 0.5"
+check "after deleting a row while editing another, too" "$(open_tasks)" "c3|d|e|f"
 stop; rm -rf $work/data; mv $work/before $work/data
 
 # macOS neither scrolls nor cuts slides short on a display nobody can see, so these need the real one.
@@ -147,13 +162,18 @@ check "no errors logged" "$(cat $work/err)" ""
 
 # Claude saves a long list while the panel is closed. It starts short, so the panel also has to grow as it opens.
 stop; pause; mkdir $work/long; mv $work/data $work/before; mv $work/long $work/data; start onscreen; sleep 2.6
-reopen="pointer $edge $middle; sleep 0.4; pointer $(( edge - 36 )) $middle; click 38 38; sleep 1.2"
-drive "$reopen; paste a\\nb\\nc; return; sleep 0.6; pointer $(( edge - 900 )) $middle; sleep 1"
+# Waits for the ring: now and then the first message arrives late, and a pointer that is gone at once shows nothing.
+reopen() {
+  drive "pointer $edge $middle"
+  for i in {1..10}; do [[ $(shown) == RingWindow ]] && break; sleep 0.1; done
+  drive "sleep 0.2; pointer $(( edge - 36 )) $middle; click 38 38; sleep 1.2"
+}
+reopen; drive "paste a\\nb\\nc; return; sleep 0.6; pointer $(( edge - 900 )) $middle; sleep 1"
 session=$(mcp start_export '{}' | json 'd["sessions"][0]["id"]')
 plan=$(mcp read_session '{"session_id":"'$session'"}' | json 'json.dumps({"session_id": d["session"]["id"], "revision": d["revision"], "tasks": [{"id": t["id"]} for t in d["open"]] + [{"title": "Claude step %d" % i} for i in range(20)]})')
 reply=$(mcp update_session "$plan")
 [[ $reply == '{'* ]] || echo "update_session refused: $reply"
-drive "$reopen"
+reopen
 check "a long list from Claude opens at its top" "$(position)" "top"
 check "no errors logged while Claude saved" "$(cat $work/err)" ""
 stop

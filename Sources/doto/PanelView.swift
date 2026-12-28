@@ -2,7 +2,20 @@ import DotoCore
 import SwiftUI
 
 enum Field: Hashable {
-    case composer(AppModel.Screen), editor, comment(UUID)
+    case composer(AppModel.Screen), editor(AppModel.Editing), comment(UUID)
+}
+
+extension FocusState<Field?>.Binding {
+    /// Call after ticking or deleting. If that closed the field with the cursor, typing goes on in the composer.
+    @MainActor func leaveClosedField(in model: AppModel) {
+        let isClosed = switch wrappedValue {
+        case .editor: model.editing == nil
+        case .comment(let id): model.expandedTask != id || model.tasks.first { $0.id == id }?.isDone != false
+        case .composer, nil: false
+        }
+        // Next turn, as in `placeCursor`: the closed field leaves first.
+        if isClosed { Task { @MainActor in wrappedValue = .composer(model.screen) } }
+    }
 }
 
 /// The column: three screens side by side in depth, Sessions, then tasks, then History.
@@ -42,7 +55,10 @@ struct PanelView: View {
         .onChange(of: stage.openings) { placeCursor() }
         .onChange(of: model.screen) { placeCursor() }
         .onChange(of: focus) { old, new in
-            if old == .editor, new != .editor { withAnimation(Motion.layout) { model.commitEditing() } }
+            // Only the edit that lost the cursor: going straight to another row has already started a new one.
+            if case .editor(let target) = old, new != old, model.editing == target {
+                withAnimation(Motion.layout) { model.commitEditing() }
+            }
         }
     }
 
@@ -226,7 +242,6 @@ struct Composer: View {
         .addsToHeight()
     }
 
-    /// Screens that are off stage must not claim the shared focus value.
     /// One field for good, named after its screen. Swapping it for another on each switch left two for a
     /// moment, and the cursor could stay in the one on its way out: what you typed went nowhere.
     private var field: some View {
@@ -261,6 +276,7 @@ extension View {
 struct InlineEditor: View {
     @Bindable var model: AppModel
     var focus: FocusState<Field?>.Binding
+    let target: AppModel.Editing
     let font: Font
     var onSubmit: () -> Void = {}
 
@@ -270,9 +286,11 @@ struct InlineEditor: View {
             .font(font)
             .foregroundStyle(Theme.ink)
             .fixedSize(horizontal: false, vertical: true)
-            .focused(focus, equals: .editor)
+            .focused(focus, equals: .editor(target))
             .accessibilityLabel("Edit")
-            .onAppear { Task { @MainActor in focus.wrappedValue = .editor } }
+            // Gone at once. While it faded, it took the next click and then left with the cursor.
+            .transition(.identity)
+            .onAppear { Task { @MainActor in focus.wrappedValue = .editor(target) } }
             .onSubmit {
                 withAnimation(Motion.layout) {
                     model.commitEditing()
