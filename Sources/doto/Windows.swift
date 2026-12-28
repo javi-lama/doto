@@ -284,8 +284,9 @@ final class PanelWindow: EdgeWindow {
     }
 
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
-        let command = event.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command
-        switch event.charactersIgnoringModifiers {
+        // Caps Lock must not matter.
+        let command = event.modifierFlags.intersection([.command, .shift, .option, .control]) == .command
+        switch event.charactersIgnoringModifiers?.lowercased() {
         case "w" where command:
             onDismiss()
             return true

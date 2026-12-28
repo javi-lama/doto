@@ -274,8 +274,10 @@ struct InlineEditor: View {
             .onSubmit {
                 withAnimation(Motion.layout) {
                     model.commitEditing()
-                    onSubmit()
+                    if model.editing == nil { onSubmit() }
                 }
+                // Still being edited: saving failed, so the text and the cursor stay.
+                guard model.editing == nil else { return }
                 focus.wrappedValue = .composer
             }
     }

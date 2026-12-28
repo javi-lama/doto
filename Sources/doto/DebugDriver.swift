@@ -99,6 +99,7 @@ import SwiftUI
         case "return": key("\r", code: 36)
         case "esc": key("\u{1B}", code: 53)
         case "cmd": key(rest, code: 0, flags: .command)
+        case "capscmd": key(rest, code: 0, flags: [.command, .capsLock])
         case "paste":
             // Same path as ⌘V, without touching the user's clipboard.
             (window?.firstResponder as? NSTextView)?.insertText(rest.replacing("\\n", with: "\n"), replacementRange: NSRange(location: NSNotFound, length: 0))

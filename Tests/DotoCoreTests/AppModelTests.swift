@@ -385,12 +385,104 @@ import Testing
         #expect(model.editing == nil)
     }
 
+    private func breakSaving() throws {
+        for table in ["tasks", "comments", "sessions"] {
+            try f.store.db.script("CREATE TRIGGER full_\(table) BEFORE UPDATE ON \(table) BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+        }
+    }
+    private func repairSaving() throws { for t in ["tasks", "comments", "sessions"] { try f.store.db.script("DROP TRIGGER full_\(t)") } }
+
+    @Test func reopeningARowAfterAFailedSaveShowsWhatWasTyped() throws {
+        add("a", "b")
+        let (a, b) = (model.tasks[0].id, model.tasks[1].id)
+        model.editTask(a)
+        model.editingText = "long and careful"
+        try breakSaving()
+        model.commitEditing()
+        model.editTask(b)
+        #expect(model.editing == .task(a) && model.editingText == "long and careful")
+        try repairSaving()
+        model.editTask(a)
+        #expect(model.editing == .task(a) && model.editingText == "long and careful")
+        model.editTask(b)
+        model.editTask(a)
+        #expect(model.editingText == "long and careful")
+        model.editingText += "!"
+        model.commitEditing()
+        #expect(titles == ["long and careful!", "b"])
+        #expect(model.toast == nil, "the old error must not stay once everything is saved")
+    }
+
+    @Test func aFailedDeletionKeepsWhatWasTyped() throws {
+        add("a")
+        let a = model.tasks[0].id
+        model.commentDrafts[a] = "note"
+        model.submitComment(to: a)
+        let comment = model.tasks[0].comments[0].id
+        let session = try #require(model.current).id
+        let edits: [(AppModel.Editing, () -> Void)] = [(.task(a), { model.deleteTask(a) }), (.comment(comment), { model.deleteComment(comment) }), (.session(session), { model.deleteSession(session) })]
+        for (target, delete) in edits {
+            model.beginEditing(target, text: "old")
+            model.editingText = "typed"
+            try breakSaving()
+            delete()
+            #expect(model.editing == target && model.editingText == "typed")
+            try repairSaving()
+            model.cancelEditing()
+        }
+    }
+
+    /// The save of a failed, so the edit is still on a while b is the open row.
+    @Test func deletingTheOpenRowKeepsAnEditOfAnother() throws {
+        add("a", "b")
+        let (a, b) = (model.tasks[0].id, model.tasks[1].id)
+        model.editTask(a)
+        model.editingText = "typed"
+        try breakSaving()
+        model.expand(b)
+        try repairSaving()
+        model.deleteTask(b)
+        #expect(titles == ["typed"])
+    }
+
+    @Test func deletingATaskDropsTheEditOfItsComment() throws {
+        add("a", "b")
+        let a = model.tasks[0].id
+        model.commentDrafts[a] = "note"
+        model.submitComment(to: a)
+        model.beginEditing(.comment(model.tasks[0].comments[0].id), text: "note")
+        model.editingText = "changed"
+        model.deleteTask(a)
+        #expect(model.editing == nil)
+        model.undo()
+        #expect(model.tasks[0].comments.map(\.body) == ["note"])
+    }
+
+    @Test func nothingButInvisibleCharactersIsNothing() {
+        add("a", "\0", " \0\n\0 ")
+        let a = model.tasks[0].id
+        model.commentDrafts[a] = "\0"
+        model.submitComment(to: a)
+        model.editTask(a)
+        model.editingText = "\0"
+        model.commitEditing()
+        #expect(titles == ["a"] && model.tasks[0].comments.isEmpty)
+    }
+
+    @Test func aDropSkipsRowsJustChecked() {
+        add("a", "b", "c", "d")
+        model.toggle(model.tasks[1])
+        model.beginReordering()
+        model.endReordering(model.tasks[3].id, at: 2)
+        #expect(titles == ["a", "d", "c"])
+    }
+
     @Test func aFailedUndoCanBeTriedAgain() throws {
         add("a")
         model.deleteTask(model.tasks[0].id)
         try f.store.db.script("CREATE TRIGGER full BEFORE UPDATE ON tasks BEGIN SELECT RAISE(ABORT, 'disk full'); END")
         model.undo()
-        #expect(titles == [] && model.toast?.isError == true)
+        #expect(titles == [] && model.toast?.isError == true && model.toast?.canUndo == true)
         try f.store.db.script("DROP TRIGGER full")
         model.undo()
         #expect(titles == ["a"])

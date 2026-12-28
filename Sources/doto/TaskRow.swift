@@ -136,10 +136,7 @@ struct TaskRow: View {
 
     private func edit() {
         guard !task.isDone else { return }
-        withAnimation(Motion.layout) {
-            model.expand(task.id)
-            model.beginEditing(.task(task.id), text: task.title)
-        }
+        withAnimation(Motion.layout) { model.editTask(task.id) }
     }
 
     private func comment() {

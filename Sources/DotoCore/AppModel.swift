@@ -158,8 +158,7 @@ public struct Toast: Equatable, Sendable, Identifiable {
 
     public func deleteSession(_ id: UUID) {
         guard let session = sessions.first(where: { $0.id == id }) else { return }
-        if editing == .session(id) { cancelEditing() }
-        delete("Deleted “\(session.title)”") { try store.deleteSession(id) }
+        delete("Deleted “\(session.title)”", droppingEdit: editing == .session(id)) { try store.deleteSession(id) }
     }
 
     // MARK: Tasks
@@ -208,13 +207,10 @@ public struct Toast: Equatable, Sendable, Identifiable {
     }
 
     public func deleteTask(_ id: UUID) {
-        if editing == .task(id) || expandedTask == id {
-            cancelEditing()
-            expandedTask = nil
-        } else {
-            commitEditing()
-        }
-        delete("Task deleted") { try store.deleteTask(id) }
+        let comments = tasks.first { $0.id == id }?.comments ?? []
+        let isEdited = editing == .task(id) || comments.contains { editing == .comment($0.id) }
+        if !isEdited { commitEditing() }
+        delete("Task deleted", droppingEdit: isEdited) { try store.deleteTask(id) }
     }
 
     public func expand(_ id: UUID?) {
@@ -226,18 +222,26 @@ public struct Toast: Equatable, Sendable, Identifiable {
     // MARK: Comments
 
     public func submitComment(to task: UUID) {
-        let body = (commentDrafts[task] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let body = (commentDrafts[task] ?? "").trimmingCharacters(in: TaskInput.blank)
         guard !body.isEmpty else { return }
         if perform({ try store.addComment(body, to: task) }) { commentDrafts[task] = nil }
         reload()
     }
 
     public func deleteComment(_ id: UUID) {
-        if editing == .comment(id) { cancelEditing() }
-        delete("Comment deleted") { try store.deleteComment(id) }
+        delete("Comment deleted", droppingEdit: editing == .comment(id)) { try store.deleteComment(id) }
     }
 
     // MARK: Editing in place
+
+    /// Opens a row to edit its title. The title comes from the list as it is after saving the last edit:
+    /// the row on screen may still show the one before.
+    public func editTask(_ id: UUID) {
+        if editing != .task(id) { commitEditing() }
+        guard editing == nil || editing == .task(id), let task = tasks.first(where: { $0.id == id }) else { return }
+        expandedTask = id
+        beginEditing(.task(id), text: task.title)
+    }
 
     public func beginEditing(_ target: Editing, text: String) {
         guard editing != target else { return }
@@ -255,14 +259,16 @@ public struct Toast: Equatable, Sendable, Identifiable {
         guard let target = editing else { return }
         let text = editingText
         let title = Self.oneLine(text)
-        let isSaved = text == textBeforeEditing || title.isEmpty || perform {
+        let isUnchanged = text == textBeforeEditing || title.isEmpty
+        let isSaved = isUnchanged || perform {
             switch target {
             case .session(let id): try store.renameSession(id, to: title)
             case .task(let id): try store.renameTask(id, to: title)
-            case .comment(let id): try store.editComment(id, to: text.trimmingCharacters(in: .whitespacesAndNewlines))
+            case .comment(let id): try store.editComment(id, to: text.trimmingCharacters(in: TaskInput.blank))
             }
         }
         if isSaved { cancelEditing() }
+        if isSaved, !isUnchanged, toast?.isError == true { toast = nil }
         reload()
     }
 
@@ -293,17 +299,22 @@ public struct Toast: Equatable, Sendable, Identifiable {
         // First take in what Claude saved, so that it is not counted as brought back.
         reload()
         let before = Set(tasks.map(\.id))
-        guard perform({ try store.undo(deletion) }) else { return }
+        guard perform({ try store.undo(deletion) }) else {
+            toast?.canUndo = true
+            return
+        }
         undoStack.removeLast()
         toast = nil
         reload()
         if let last = tasks.last, !before.contains(last.id) { appendedByUser += 1 }
     }
 
-    private func delete(_ message: String, _ work: () throws -> Deletion) {
+    /// The edit goes with its item, but only once that is really deleted.
+    private func delete(_ message: String, droppingEdit: Bool = false, _ work: () throws -> Deletion) {
         var deletion: Deletion?
         perform { deletion = try work() }
         if let deletion {
+            if droppingEdit { cancelEditing() }
             undoStack.append(deletion)
             show(Toast(message: message, canUndo: true))
         }
@@ -345,6 +356,6 @@ public struct Toast: Equatable, Sendable, Identifiable {
     }
 
     private static func oneLine(_ text: String) -> String {
-        text.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
+        text.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: TaskInput.blank)
     }
 }
