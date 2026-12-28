@@ -118,10 +118,13 @@ struct TaskRow: View {
     }
 
     @ViewBuilder private var menu: some View {
-        Button("Edit") { edit() }
-        Button("Comment") { comment() }
-        if number > 1 { Button("Move to Top") { withAnimation(Motion.layout) { model.endReordering(task.id, at: 0) } } }
-        Divider()
+        // A checked row is on its way out.
+        if !task.isDone {
+            Button("Edit") { edit() }
+            Button("Comment") { comment() }
+            if number > 1 { Button("Move to Top") { withAnimation(Motion.layout) { model.endReordering(task.id, at: 0) } } }
+            Divider()
+        }
         Button("Delete", role: .destructive) { remove() }
     }
 

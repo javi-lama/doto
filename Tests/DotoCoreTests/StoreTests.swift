@@ -101,17 +101,35 @@ final class Fixture {
     @Test func newTasksGoLastEvenAfterReordering() throws {
         let s = try store.createSession("s")
         try store.addTasks(["a", "b", "c"], to: s.id)
-        try store.moveTask(try store.openTasks(in: s.id)[2].id, to: 0)
+        try store.moveTask(try store.openTasks(in: s.id)[2].id, after: nil)
         try store.addTasks(["d"], to: s.id)
         #expect(try titles(s) == ["c", "a", "b", "d"])
     }
 
-    @Test(arguments: [(0, 2, "bcad"), (3, 0, "dabc"), (1, 1, "abcd"), (0, 3, "bcda"), (2, 99, "abdc"), (2, -5, "cabd")])
-    func movingATask(from: Int, to: Int, expected: String) throws {
+    @Test(arguments: [(0, 2, "bcad"), (3, nil, "dabc"), (1, 0, "abcd"), (0, 3, "bcda"), (3, 0, "adbc"), (0, nil, "abcd")])
+    func movingATask(from: Int, after previous: Int?, expected: String) throws {
         let s = try store.createSession("s")
         try store.addTasks(["a", "b", "c", "d"], to: s.id)
-        try store.moveTask(try store.openTasks(in: s.id)[from].id, to: to)
+        let ids = try store.openTasks(in: s.id).map(\.id)
+        try store.moveTask(ids[from], after: previous.map { ids[$0] })
         #expect(try titles(s).joined() == expected)
+    }
+
+    /// doto runs for weeks, so it has to notice when the Mac travels. A task done at 10:30 UTC
+    /// is still today on Kiritimati, whose day began at 10:00 UTC, and yesterday in Pago Pago, where it begins at 11:00.
+    @Test func todayFollowsTheTimeZone() throws {
+        let home = NSTimeZone.default
+        defer { NSTimeZone.default = home }
+        NSTimeZone.default = try #require(TimeZone(identifier: "Pacific/Kiritimati"))
+        var now = Date(timeIntervalSince1970: 1_799_922_600)
+        let store = try Store(path: f.folder.appending(path: "travel.sqlite").path, now: { now })
+        let s = try store.createSession("s")
+        try store.addTasks(["a"], to: s.id)
+        try store.setTask(try store.openTasks(in: s.id)[0].id, done: true)
+        now = Date(timeIntervalSince1970: 1_800_000_000)
+        #expect(try store.sessions()[0].doneToday == 1)
+        NSTimeZone.default = try #require(TimeZone(identifier: "Pacific/Pago_Pago"))
+        #expect(try store.sessions()[0].doneToday == 0)
     }
 
     @Test func checkingMovesATaskToHistoryAndRecoveringBringsItBackInPlace() throws {

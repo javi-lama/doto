@@ -12,6 +12,9 @@ if CommandLine.arguments.dropFirst() == ["--rules"] {
 } else {
     let connector = Connector(folder: DataFolder.url)
     while let line = readLine() {
-        if let reply = connector.reply(to: line) { FileHandle.standardOutput.write(Data("\(reply)\n".utf8)) }
+        // It runs for days, and without a pool of its own each request's memory would pile up.
+        autoreleasepool {
+            if let reply = connector.reply(to: line) { FileHandle.standardOutput.write(Data("\(reply)\n".utf8)) }
+        }
     }
 }

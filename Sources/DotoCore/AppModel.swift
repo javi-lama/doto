@@ -23,7 +23,7 @@ public struct Toast: Equatable, Sendable, Identifiable {
     public private(set) var tasks: [TaskItem] = []
     public private(set) var history: [HistoryDay] = []
     public private(set) var toast: Toast?
-    /// Goes up each time the user's own action puts a task at the end of the list, never Claude's.
+    /// Goes up each time adding or undoing puts a task at the end of the list. Claude's tasks do not count.
     public private(set) var appendedByUser = 0
 
     /// The row showing its comments.
@@ -59,7 +59,7 @@ public struct Toast: Equatable, Sendable, Identifiable {
     public init(
         store: Store,
         now: @escaping () -> Date = Date.init,
-        calendar: Calendar = .current,
+        calendar: Calendar = .autoupdatingCurrent,
         after: @escaping @MainActor (TimeInterval, @escaping @MainActor () -> Void) -> Void = AppModel.wait
     ) {
         self.store = store
@@ -200,16 +200,20 @@ public struct Toast: Equatable, Sendable, Identifiable {
 
     /// Puts a task at `index` as counted on screen, where just-checked rows still take up a place.
     public func endReordering(_ id: UUID, at index: Int) {
-        let above = tasks.filter { $0.id != id }.prefix(index).count { !$0.isDone }
+        let above = tasks.filter { $0.id != id }.prefix(index).last { !$0.isDone }?.id
         isReordering = false
         settling = [:]
-        perform { try store.moveTask(id, to: above) }
+        perform { try store.moveTask(id, after: above) }
         reload()
     }
 
     public func deleteTask(_ id: UUID) {
-        if editing != nil { cancelEditing() }
-        if expandedTask == id { expandedTask = nil }
+        if editing == .task(id) || expandedTask == id {
+            cancelEditing()
+            expandedTask = nil
+        } else {
+            commitEditing()
+        }
         delete("Task deleted") { try store.deleteTask(id) }
     }
 
@@ -238,6 +242,7 @@ public struct Toast: Equatable, Sendable, Identifiable {
     public func beginEditing(_ target: Editing, text: String) {
         guard editing != target else { return }
         commitEditing()
+        guard editing == nil else { return }
         editing = target
         editingText = text
         textBeforeEditing = text
@@ -245,21 +250,19 @@ public struct Toast: Equatable, Sendable, Identifiable {
 
     /// Saves the edit in progress. An empty title is treated as a change of mind.
     /// Text left as it was is not written, or it would undo a change Claude saved in the meantime.
+    /// If saving fails the edit stays open, so that nothing typed is lost.
     public func commitEditing() {
         guard let target = editing else { return }
         let text = editingText
-        editing = nil
-        editingText = ""
-        guard text != textBeforeEditing else { return reload() }
         let title = Self.oneLine(text)
-        guard !title.isEmpty else { return }
-        perform {
+        let isSaved = text == textBeforeEditing || title.isEmpty || perform {
             switch target {
             case .session(let id): try store.renameSession(id, to: title)
             case .task(let id): try store.renameTask(id, to: title)
             case .comment(let id): try store.editComment(id, to: text.trimmingCharacters(in: .whitespacesAndNewlines))
             }
         }
+        if isSaved { cancelEditing() }
         reload()
     }
 
@@ -286,11 +289,12 @@ public struct Toast: Equatable, Sendable, Identifiable {
     // MARK: Undo
 
     public func undo() {
-        guard let deletion = undoStack.popLast() else { return }
+        guard let deletion = undoStack.last else { return }
         // First take in what Claude saved, so that it is not counted as brought back.
         reload()
         let before = Set(tasks.map(\.id))
-        perform { try store.undo(deletion) }
+        guard perform({ try store.undo(deletion) }) else { return }
+        undoStack.removeLast()
         toast = nil
         reload()
         if let last = tasks.last, !before.contains(last.id) { appendedByUser += 1 }
@@ -332,6 +336,7 @@ public struct Toast: Equatable, Sendable, Identifiable {
             if current == nil { currentID = nil }
             if currentID == nil, screen == .tasks { screen = .sessions }
             tasks = try currentID.map { try store.openTasks(in: $0, alsoShowing: settling.keys) } ?? []
+            if !tasks.contains(where: { $0.id == expandedTask }) { expandedTask = nil }
             if screen == .history {
                 let days = Dictionary(grouping: try store.history()) { calendar.startOfDay(for: $0.completedAt) }
                 history = days.map { HistoryDay(day: $0.key, entries: $0.value) }.sorted { $0.day > $1.day }

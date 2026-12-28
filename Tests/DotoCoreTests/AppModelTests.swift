@@ -344,6 +344,97 @@ import Testing
         #expect(titles == ["a"])
     }
 
+    // MARK: What the user typed is never lost
+
+    @Test func deletingAnotherTaskKeepsTheEditInProgress() {
+        add("a", "b")
+        let a = model.tasks[0].id
+        model.expand(a)
+        model.beginEditing(.task(a), text: "a")
+        model.editingText = "a, in more detail"
+        model.deleteTask(model.tasks[1].id)
+        #expect(titles == ["a, in more detail"])
+    }
+
+    @Test func deletingTheTaskBeingEditedDropsItsEdit() {
+        add("a")
+        let a = model.tasks[0].id
+        model.beginEditing(.task(a), text: "a")
+        model.editingText = "changed"
+        model.deleteTask(a)
+        #expect(model.editing == nil)
+        model.undo()
+        #expect(titles == ["a"])
+    }
+
+    @Test func anEditThatCouldNotBeSavedIsStillThere() throws {
+        add("a", "b")
+        let a = model.tasks[0].id
+        model.beginEditing(.task(a), text: "a")
+        model.editingText = "long and careful"
+        try f.store.db.script("CREATE TRIGGER full BEFORE UPDATE ON tasks BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+        model.commitEditing()
+        #expect(model.toast?.isError == true)
+        // Neither closing the panel nor clicking another row may throw it away.
+        model.panelDidClose()
+        model.beginEditing(.task(model.tasks[1].id), text: "b")
+        #expect(model.editing == .task(a) && model.editingText == "long and careful")
+        try f.store.db.script("DROP TRIGGER full")
+        model.commitEditing()
+        #expect(titles == ["long and careful", "b"])
+        #expect(model.editing == nil)
+    }
+
+    @Test func aFailedUndoCanBeTriedAgain() throws {
+        add("a")
+        model.deleteTask(model.tasks[0].id)
+        try f.store.db.script("CREATE TRIGGER full BEFORE UPDATE ON tasks BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+        model.undo()
+        #expect(titles == [] && model.toast?.isError == true)
+        try f.store.db.script("DROP TRIGGER full")
+        model.undo()
+        #expect(titles == ["a"])
+    }
+
+    @Test func clearingATitleShowsWhatClaudeSavedMeanwhile() throws {
+        add("a")
+        let a = model.tasks[0].id
+        model.beginEditing(.task(a), text: "a")
+        try Store(path: f.path, existing: true).renameTask(a, to: "from Claude")
+        model.editingText = "  "
+        model.commitEditing()
+        #expect(titles == ["from Claude"])
+    }
+
+    /// An open row that is gone would swallow the next Esc, and its draft would take the cursor nowhere.
+    @Test func aRowThatIsGoneIsNoLongerOpen() {
+        add("a")
+        let task = model.tasks[0]
+        model.toggle(task)
+        model.expand(task.id)
+        later.runAll()
+        #expect(titles == [])
+        #expect(model.expandedTask == nil)
+    }
+
+    @Test func textAfterANulIsKept() {
+        model.taskDraft = "dose\0 5 mg"
+        model.submitTask()
+        #expect(titles == ["dose 5 mg"])
+    }
+
+    /// The panel shows a, b, c. Claude puts x and y first, then the user drops c between a and b.
+    @Test func aDropLandsBetweenTheRowsOnScreen() throws {
+        add("a", "b", "c")
+        let id = try #require(model.current).id
+        let claude = try Store(path: f.path, existing: true)
+        let now = try claude.snapshot(of: id)
+        _ = try claude.update(id, from: now.revision, to: [.new(NewTask(title: "x")), .new(NewTask(title: "y"))] + now.open.map { .existing($0.id, rewording: nil) })
+        model.beginReordering()
+        model.endReordering(model.tasks[2].id, at: 1)
+        #expect(titles == ["x", "y", "a", "c", "b"])
+    }
+
     /// doto stays open for days, so opening the panel has to notice a new day.
     @Test func progressRestartsOnANewDayWithoutARelaunch() {
         add("a", "b")

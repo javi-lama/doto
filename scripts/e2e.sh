@@ -2,6 +2,7 @@
 # Drives the real app end to end and checks what reached the database. Takes about a minute.
 # Runs on a fake display with throwaway data: your pointer, keyboard and tasks are not touched.
 # macOS keeps menus on a real screen, so three flash for a moment in a corner.
+# After a failure the folder with the app's log and data is kept, and its path printed.
 # An open menu also takes the keyboard, so the script first waits until you have paused for 3 seconds.
 cd "${0:A:h}/.."
 ./scripts/build.sh --debug || exit 1
@@ -12,7 +13,7 @@ stop() { pkill $1 -x doto-dev; while pgrep -x doto-dev >/dev/null; do sleep 0.1;
 start() { : > $work/log; open -g --env DOTO_DRIVE=${1:-1} --env DOTO_DATA_DIR=$work/data --stdout $work/log --stderr $work/err $app; sleep 1 }
 drive() { $work/drive "$1" }
 check() { # name, actual, expected
-  if [[ "$2" == "$3" ]]; then echo "ok    $1"; else echo "FAIL  $1\n      got:  $2\n      want: $3"; (( failures++ )); fi
+  if [[ "$2" == "$3" ]]; then echo "ok    $1"; else echo "FAIL  $1\n      got:  $2\n      want: $3"; (( failures++ )); cp $work/log $work/failure-$failures.log; fi
 }
 shown() { drive "status now"; sleep 0.1; tail -1 $work/log | grep -oE "(Ring|Panel)Window" | sort -u | tr '\n' ' ' | sed 's/ $//' }
 field() { drive "status now"; sleep 0.1; grep "^TEXT" $work/log | tail -1 }
@@ -126,7 +127,7 @@ check "with the old words as a comment" "$(sql "SELECT c.body || ' on ' || t.tit
 stop; rm -rf $work/data; mv $work/before $work/data
 
 # macOS neither scrolls nor cuts slides short on a display nobody can see, so these need the real one.
-# The panel appears for about four seconds, once you have paused.
+# The panel appears twice, for a few seconds each, once you have paused.
 pause; start onscreen; sleep 2.6
 read edge middle <<< $(osascript -l JavaScript -e 'ObjC.import("AppKit"); const f = $.NSScreen.screens.js.map(s => s.frame).sort((a, b) => b.origin.x + b.size.width - a.origin.x - a.size.width)[0]; `${f.origin.x + f.size.width - 0.5} ${f.origin.y + f.size.height / 2}`')
 drive "pointer $edge $middle; sleep 0.4; pointer $(( edge - 36 )) $middle; click 38 38; sleep 0.8; scroll -200; sleep 0.4; scroll 5; sleep 0.4"
@@ -143,14 +144,16 @@ check "and then it is gone" "$(shown)" ""
 check "no errors logged" "$(cat $work/err)" ""
 
 # Claude saves a long list while the panel is closed. It starts short, so the panel also has to grow as it opens.
-stop; mkdir $work/long; mv $work/data $work/before; mv $work/long $work/data; start onscreen; sleep 2.6
+stop; pause; mkdir $work/long; mv $work/data $work/before; mv $work/long $work/data; start onscreen; sleep 2.6
 reopen="pointer $edge $middle; sleep 0.4; pointer $(( edge - 36 )) $middle; click 38 38; sleep 1.2"
 drive "$reopen; paste a\\nb\\nc; return; sleep 0.6; pointer $(( edge - 900 )) $middle; sleep 1"
 session=$(mcp start_export '{}' | json 'd["sessions"][0]["id"]')
-plan=$(mcp read_session '{"session_id":"'$session'"}' | json 'json.dumps({"session_id": d["session"]["id"], "revision": d["revision"], "tasks": [{"id": t["id"]} for t in d["open"]] + [{"title": "Claude step %d" % i} for i in range(20)]})')
+plan=$(mcp read_session '{"session_id":"'$session'"}' | json 'json.dumps({"session_id": d["session"]["id"], "revision": d["revision"], "tasks": [{"id": t["id"]} for t in d["open"]] + [{"title": "Claude step %d" % i} for i in range(40)]})')
 reply=$(mcp update_session "$plan")
 [[ $reply == '{'* ]] || echo "update_session refused: $reply"
 drive "$reopen"
 check "a long list from Claude opens at its top" "$(position)" "top"
-stop; rm -rf $work
-echo; (( failures == 0 )) && echo "All end-to-end checks passed." || { echo "$failures failed."; exit 1 }
+check "no errors logged while Claude saved" "$(cat $work/err)" ""
+stop
+echo; (( failures == 0 )) || { echo "$failures failed. Logs: $work"; exit 1 }
+rm -rf $work; echo "All end-to-end checks passed."

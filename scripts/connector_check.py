@@ -325,6 +325,20 @@ def check_change_in_app(folder):
           refused and text == outdated and unchanged, "refused %s, unchanged %s, %s" % (refused, unchanged, str(text)[:200]))
 
 
+def check_memory(folder):
+    """Claude keeps one connector running for days."""
+    server = Server(folder)
+
+    def megabytes_after(requests):
+        for _ in range(requests):
+            server.ask("start_export")
+        return int(subprocess.check_output(["ps", "-o", "rss=", "-p", str(server.process.pid)])) / 1024.0
+
+    before, after = megabytes_after(300), megabytes_after(2000)
+    server.close()
+    check("2,000 more requests take no more memory", after - before < 3, "%.1f MB, then %.1f MB" % (before, after))
+
+
 def script(name, folder, **variables):
     """Runs one of the set-up scripts. HOME is in the temporary folder, so even a script that
     ignored its test variables would not find the real settings."""
@@ -477,7 +491,7 @@ def main():
             template = os.path.join(work, "template")
             os.mkdir(template)
             make_data(template)
-            for test in (check_restart, check_race, check_change_in_app, check_killed_create, check_killed_update,
+            for test in (check_restart, check_memory, check_race, check_change_in_app, check_killed_create, check_killed_update,
                          check_connect, check_connect_link, check_duet):
                 folder = os.path.join(work, test.__name__)
                 shutil.copytree(template, folder)

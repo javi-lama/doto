@@ -116,7 +116,7 @@ import Testing
             ("add", { try store.addTasks(["c"], to: $0.id) }),
             ("check", { try store.setTask($0.open[0].id, done: true) }),
             ("rename", { try store.renameTask($0.open[0].id, to: "a, but clearer") }),
-            ("move", { try store.moveTask($0.open[1].id, to: 0) }),
+            ("move", { try store.moveTask($0.open[1].id, after: nil) }),
             ("delete", { _ = try store.deleteTask($0.open[0].id) }),
         ]
         for (name, change) in changes {
