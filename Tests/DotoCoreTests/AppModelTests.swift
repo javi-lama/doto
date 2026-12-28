@@ -42,6 +42,42 @@ import Testing
         #expect(model.current?.openCount == 2)
     }
 
+    @Test func onlyTheUsersOwnActionsPutATaskAtTheEnd() throws {
+        add("a", "b")
+        let mine = model.appendedByUser
+        #expect(mine == 2)
+        let claude = try Store(path: f.path, existing: true)
+        try claude.addTasks(["from Claude"], to: try #require(model.current).id)
+        model.panelWillOpen()
+        #expect(titles == ["a", "b", "from Claude"])
+        #expect(model.appendedByUser == mine)
+        try claude.addTasks(["more from Claude"], to: try #require(model.current).id)
+        model.toggle(model.tasks[0])
+        #expect(titles.last == "more from Claude")
+        #expect(model.appendedByUser == mine)
+        add("c")
+        #expect(model.appendedByUser == mine + 1)
+    }
+
+    @Test func undoingPutsATaskAtTheEndOnlyIfItWasLast() throws {
+        add("a", "b", "c")
+        let added = model.appendedByUser
+        model.deleteTask(model.tasks[1].id)
+        model.undo()
+        #expect(titles == ["a", "b", "c"])
+        #expect(model.appendedByUser == added)
+        model.deleteTask(model.tasks[2].id)
+        model.undo()
+        #expect(titles == ["a", "b", "c"])
+        #expect(model.appendedByUser == added + 1)
+        // Claude's task, not the one brought back, is what is new at the end.
+        model.deleteTask(model.tasks[0].id)
+        try Store(path: f.path, existing: true).addTasks(["from Claude"], to: try #require(model.current).id)
+        model.undo()
+        #expect(titles == ["a", "b", "c", "from Claude"])
+        #expect(model.appendedByUser == added + 1)
+    }
+
     @Test func aDeletedStarterSessionDoesNotComeBack() throws {
         model.deleteSession(try #require(model.current).id)
         let again = try relaunched()

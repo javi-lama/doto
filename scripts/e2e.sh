@@ -132,10 +132,25 @@ read edge middle <<< $(osascript -l JavaScript -e 'ObjC.import("AppKit"); const 
 drive "pointer $edge $middle; sleep 0.4; pointer $(( edge - 36 )) $middle; click 38 38; sleep 0.8; scroll -200; sleep 0.4; scroll 5; sleep 0.4"
 scrolls=($(grep "^SCROLL" $work/log | awk '{print $2 - $4}'))
 check "a long list scrolls to its end and back" "$scrolls" "0 -50"
+# Where the list stands now, without moving it.
+position() { drive "scroll 0; sleep 0.4"; grep "^SCROLL" $work/log | tail -1 | awk '{print ($4 > 0 && $2 == 0) ? "top" : ($4 > 0 && $2 == $4) ? "end" : $2 " of " $4}' }
+drive "scroll 200; sleep 0.4; paste added by hand; return; sleep 1"
+check "a task you add takes the long list to its end" "$(position)" "end"
 drive "pointer $(( edge - 300 )) $middle; sleep 0.05; pointer $(( edge - 900 )) $middle; sleep 0.35"
 check "after a fast exit the panel is still sliding out" "$(shown)" "PanelWindow"
 sleep 1
 check "and then it is gone" "$(shown)" ""
 check "no errors logged" "$(cat $work/err)" ""
+
+# Claude saves a long list while the panel is closed. It starts short, so the panel also has to grow as it opens.
+stop; mkdir $work/long; mv $work/data $work/before; mv $work/long $work/data; start onscreen; sleep 2.6
+reopen="pointer $edge $middle; sleep 0.4; pointer $(( edge - 36 )) $middle; click 38 38; sleep 1.2"
+drive "$reopen; paste a\\nb\\nc; return; sleep 0.6; pointer $(( edge - 900 )) $middle; sleep 1"
+session=$(mcp start_export '{}' | json 'd["sessions"][0]["id"]')
+plan=$(mcp read_session '{"session_id":"'$session'"}' | json 'json.dumps({"session_id": d["session"]["id"], "revision": d["revision"], "tasks": [{"id": t["id"]} for t in d["open"]] + [{"title": "Claude step %d" % i} for i in range(20)]})')
+reply=$(mcp update_session "$plan")
+[[ $reply == '{'* ]] || echo "update_session refused: $reply"
+drive "$reopen"
+check "a long list from Claude opens at its top" "$(position)" "top"
 stop; rm -rf $work
 echo; (( failures == 0 )) && echo "All end-to-end checks passed." || { echo "$failures failed."; exit 1 }

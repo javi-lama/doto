@@ -23,6 +23,8 @@ public struct Toast: Equatable, Sendable, Identifiable {
     public private(set) var tasks: [TaskItem] = []
     public private(set) var history: [HistoryDay] = []
     public private(set) var toast: Toast?
+    /// Goes up each time the user's own action puts a task at the end of the list, never Claude's.
+    public private(set) var appendedByUser = 0
 
     /// The row showing its comments.
     public private(set) var expandedTask: UUID?
@@ -165,8 +167,10 @@ public struct Toast: Equatable, Sendable, Identifiable {
     public func submitTask() {
         let titles = TaskInput.titles(from: taskDraft)
         guard let currentID, !titles.isEmpty else { return }
-        if perform({ try store.addTasks(titles, to: currentID) }) { taskDraft = "" }
+        let saved = perform { try store.addTasks(titles, to: currentID) }
+        if saved { taskDraft = "" }
         reload()
+        if saved { appendedByUser += 1 }
     }
 
     public func toggle(_ task: TaskItem) {
@@ -283,9 +287,13 @@ public struct Toast: Equatable, Sendable, Identifiable {
 
     public func undo() {
         guard let deletion = undoStack.popLast() else { return }
+        // First take in what Claude saved, so that it is not counted as brought back.
+        reload()
+        let before = Set(tasks.map(\.id))
         perform { try store.undo(deletion) }
         toast = nil
         reload()
+        if let last = tasks.last, !before.contains(last.id) { appendedByUser += 1 }
     }
 
     private func delete(_ message: String, _ work: () throws -> Deletion) {
