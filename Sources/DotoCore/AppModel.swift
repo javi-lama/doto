@@ -175,6 +175,8 @@ public struct Toast: Equatable, Sendable, Identifiable {
     public func toggle(_ task: TaskItem) {
         let id = task.id
         if editing != nil { commitEditing() }
+        // Its text could not be saved. Ticked, the row would leave and take it out of sight.
+        guard editing != .task(id), !task.comments.contains(where: { editing == .comment($0.id) }) else { return }
         let done = !task.isDone
         guard perform({ try store.setTask(id, done: done) }) else { return reload() }
         clicks += 1

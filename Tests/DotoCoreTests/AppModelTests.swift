@@ -413,6 +413,24 @@ import Testing
         #expect(model.toast == nil, "the old error must not stay once everything is saved")
     }
 
+    /// The save fails, the tick would work: the row would leave with the text still in it.
+    @Test func aRowWithUnsavedTextIsNotTicked() throws {
+        add("a", "b")
+        let a = model.tasks[0]
+        model.editTask(a.id)
+        model.editingText = "typed"
+        try f.store.db.script("CREATE TRIGGER full BEFORE UPDATE OF title ON tasks BEGIN SELECT RAISE(ABORT, 'disk full'); END")
+        model.toggle(a)
+        #expect(!model.tasks[0].isDone && model.editingText == "typed" && model.toast?.isError == true)
+        model.toggle(model.tasks[1])
+        #expect(model.tasks[1].isDone, "another row can still be ticked")
+        try f.store.db.script("DROP TRIGGER full")
+        model.toggle(a)
+        later.runAll()
+        #expect(titles == [])
+        #expect(try f.store.history().map(\.task.title).sorted() == ["b", "typed"])
+    }
+
     @Test func aFailedDeletionKeepsWhatWasTyped() throws {
         add("a")
         let a = model.tasks[0].id
