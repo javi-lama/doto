@@ -31,5 +31,6 @@ Use the scripts, not bare `swift build`. This Mac has no Xcode, and `@State` doe
 - doto is never the active app. Without `allowsWindowActivationEvents`, the first click on a row is swallowed.
 - A menu takes the release of the click that opened it, so the next click is ignored. `menuDidClose` handles this.
 - SwiftUI's button swallows the right click on the ring. `RingWindow.sendEvent` opens the menu itself.
+- Never swap a text field with `if`/`else` as screens change. For a moment both can hold the cursor, and typing into the one leaving is lost.
 - A focused text field selects all its text, so the next key would erase it. `PanelWindow.makeFirstResponder` handles this.
 - Swift's `Hasher` differs on each launch, so a revision made with it fails when Claude restarts the connector.
