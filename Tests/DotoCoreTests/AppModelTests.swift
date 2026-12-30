@@ -59,6 +59,97 @@ import Testing
         #expect(model.appendedByUser == mine + 1)
     }
 
+    private func claudeAdds(_ titles: String...) throws {
+        try Store(path: f.path, existing: true).addTasks(titles, to: try #require(model.current).id)
+    }
+
+    private var arrivals: [String] { model.tasks.filter { model.arrivals.contains($0.id) }.map(\.title) }
+
+    @Test func theListStartsOverWhenClaudeAddedTasksWhileThePanelWasClosed() throws {
+        model.panelWillOpen()
+        add("a", "b")
+        model.panelDidClose()
+        #expect(model.arrivals.isEmpty)
+        try claudeAdds("from Claude")
+        model.ringWillShow()
+        #expect(arrivals == ["from Claude"])
+        // Once is enough: the panel that opens now, and later rings and panels, find nothing new.
+        let first = model.arrivals
+        model.panelWillOpen()
+        model.panelDidClose()
+        model.ringWillShow()
+        model.panelWillOpen()
+        #expect(model.arrivals == first)
+        // Opened from Spotlight, there is no ring first.
+        model.panelDidClose()
+        try claudeAdds("another")
+        model.panelWillOpen()
+        #expect(arrivals == ["another"])
+    }
+
+    @Test func whatTheRingShowedIsStillNewWhenThePanelOpens() throws {
+        try claudeAdds("a")
+        model.ringWillShow()
+        try claudeAdds("b")
+        model.ringWillShow()
+        model.panelWillOpen()
+        #expect(arrivals == ["a", "b"])
+    }
+
+    @Test func tasksFirstLoadedAsThePanelClosesStillCountAsNew() throws {
+        model.panelWillOpen()
+        add("a")
+        try claudeAdds("saved while the panel was open")
+        model.panelDidClose()
+        #expect(titles.count == 2)
+        // Not yet: the panel is still on its way out, and its list must not jump.
+        #expect(model.arrivals.isEmpty)
+        model.ringWillShow()
+        #expect(arrivals == ["saved while the panel was open"])
+    }
+
+    @Test func theListDoesNotStartOverForAnythingElse() throws {
+        model.ringWillShow()
+        model.panelWillOpen()
+        add("a", "b", "c")
+        model.deleteTask(model.tasks[2].id)
+        model.undo()
+        // On screen already when it arrives, so the list stays where the user is.
+        try claudeAdds("while open")
+        model.toggle(model.tasks[0])
+        #expect(titles.contains("while open"))
+        // Summoned on another display while open.
+        model.panelWillOpen()
+        #expect(model.arrivals.isEmpty)
+        model.panelDidClose()
+        // Claude rewords and reorders, and adds nothing.
+        let claude = try Store(path: f.path, existing: true)
+        let session = try #require(model.current).id
+        let read = try claude.snapshot(of: session)
+        _ = try claude.update(session, from: read.revision, to: read.open.reversed().map { .existing($0.id, rewording: $0.title + "!") })
+        model.ringWillShow()
+        #expect(titles.allSatisfy { $0.hasSuffix("!") })
+        model.panelWillOpen()
+        #expect(model.arrivals.isEmpty)
+    }
+
+    @Test func anotherSessionHasNoArrivals() throws {
+        let first = try #require(model.current)
+        try claudeAdds("from Claude")
+        model.panelWillOpen()
+        // Opening the session that is already open changes nothing.
+        model.showSessions()
+        model.open(first)
+        #expect(arrivals == ["from Claude"])
+        model.sessionDraft = "Other"
+        model.submitSession()
+        #expect(model.arrivals.isEmpty)
+        // They are not new, or lit up, a second time on the way back.
+        model.open(first)
+        #expect(titles == ["from Claude"])
+        #expect(model.arrivals.isEmpty)
+    }
+
     @Test func undoingPutsATaskAtTheEndOnlyIfItWasLast() throws {
         add("a", "b", "c")
         let added = model.appendedByUser

@@ -25,6 +25,8 @@ public struct Toast: Equatable, Sendable, Identifiable {
     public private(set) var toast: Toast?
     /// Goes up each time adding or undoing puts a task at the end of the list. Claude's tasks do not count.
     public private(set) var appendedByUser = 0
+    /// The latest tasks Claude added while the panel was closed. The list then starts over, from its top.
+    public private(set) var arrivals: Set<UUID> = []
 
     /// The row showing its comments.
     public private(set) var expandedTask: UUID?
@@ -46,6 +48,8 @@ public struct Toast: Equatable, Sendable, Identifiable {
     /// Just-checked tasks still on screen, each with the number of the click that checked it.
     private var settling: [UUID: Int] = [:]
     private var clicks = 0
+    /// The tasks the user had seen when the panel closed. Nothing while it is open.
+    @ObservationIgnored private var seen: Set<UUID>?
 
     @ObservationIgnored private let store: Store
     @ObservationIgnored private let now: () -> Date
@@ -77,6 +81,7 @@ public struct Toast: Equatable, Sendable, Identifiable {
         }
         screen = currentID == nil ? .sessions : .tasks
         reload()
+        seen = Set(tasks.map(\.id))
     }
 
     public static func wait(_ seconds: TimeInterval, then work: @escaping @MainActor () -> Void) {
@@ -96,14 +101,25 @@ public struct Toast: Equatable, Sendable, Identifiable {
     // MARK: Panel
 
     /// Claude may have saved tasks since the ring was last on screen.
-    public func ringWillShow() { reload() }
+    public func ringWillShow() { reloadWhileClosed() }
 
     public func panelWillOpen() {
         perform { try store.purgeDeleted(before: now().addingTimeInterval(-Self.keepDeleted)) }
+        reloadWhileClosed()
+        seen = nil
+    }
+
+    private func reloadWhileClosed() {
         reload()
+        // Already open: what is new came in before the user's eyes.
+        guard let seen else { return }
+        let new = Set(tasks.map(\.id)).subtracting(seen)
+        if !new.isEmpty { arrivals = new }
     }
 
     public func panelDidClose() {
+        // Before anything reloads. Tasks that arrive from here on have not been seen.
+        seen = Set(tasks.map(\.id))
         commitEditing()
         isReordering = false
         settling = [:]
@@ -116,6 +132,7 @@ public struct Toast: Equatable, Sendable, Identifiable {
         commitEditing()
         settling = [:]
         expandedTask = nil
+        if currentID != session.id { arrivals = [] }
         currentID = session.id
         screen = .tasks
         perform { try store.setSetting("currentSession", to: session.id.uuidString) }

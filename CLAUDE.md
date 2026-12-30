@@ -28,6 +28,7 @@ Use the scripts, not bare `swift build`. This Mac has no Xcode, and `@State` doe
 - Never keep a `mouseMoved` monitor while nothing is on screen. Each move anywhere wakes doto. `Tripwire` waits instead, and `EdgeTracker.needsEveryMove` decides.
 - Slide windows' content with `EdgeWindow.play`, not SwiftUI `offset`: that lays out every row on every frame.
 - Animate window content, never window frames: a moving window shows on the display to the right.
+- SwiftUI can repeat an old animated `scrollTo` the next time its scroll view changes size, even after the panel was closed. So `TaskList` scrolls to the top once every row fits.
 - Settle layout before starting a slide, or text reflows on its way in.
 - doto is never the active app. Without `allowsWindowActivationEvents`, the first click on a row is swallowed.
 - A menu takes the release of the click that opened it, so the next click is ignored. `menuDidClose` handles this.
