@@ -1,6 +1,6 @@
 # doto: design
 
-A to-do column that lives behind the right edge of the screen. Hover the edge, click the ring, work, move away, it is gone.
+A to-do column that lives behind the right edge of the main display. Hover the edge, click the ring, work, move away, it is gone.
 
 **Goal:** track tasks during a working block without leaving the document you are in.
 **Failure would be:** it opens when you did not ask, it covers a scroll bar, it closes while you type, or it loses a task.
@@ -16,13 +16,16 @@ A to-do column that lives behind the right edge of the screen. Hover the edge, c
 
 ## Behaviour
 
-**Edge.** An invisible strip along the right edge tells doto when the pointer arrives. The strip ignores the mouse, so clicks and scroll bars under it keep working. No permission is needed. doto listens to every pointer move only from then until the panel is gone: macOS wakes a listening app for each move anywhere on screen, which used to cost about 2% of a CPU core whenever the Mac was in use.
+**Edge.** doto lives on the right edge of the main display, the one with the menu bar in System Settings > Displays. Change it, or unplug it, and doto moves along. The other displays' edges do nothing. An invisible strip along the edge tells doto when the pointer arrives. The strip ignores the mouse, so clicks and scroll bars under it keep working. No permission is needed. doto listens to every pointer move only from then until the panel is gone: macOS wakes a listening app for each move anywhere on screen, which used to cost about 2% of a CPU core whenever the Mac was in use.
 
-| Edge type | Trigger strip | Dwell |
+| The pointer is | Within | For |
 |---|---|---|
-| Wall (nothing beyond it) | 3 pt | 0.06 s |
-| Shared with another display | 12 pt | 0.22 s, so crossing to the next display does nothing |
+| Against a wall (nothing beyond the edge) | 3 pt | 0.06 s |
+| Just before the next display | 12 pt | 0.22 s |
+| Just past the edge, on the next display | 150 pt | 0.1 s |
 
+- **Past the edge.** Nothing stops a pointer between two displays, so a push to the edge ends on the next one. That counts as reaching the edge if the pointer came from the main display and no button is held. A pointer on its way elsewhere is through the 150 pt sooner than 0.1 s.
+- The ring then waits 0.8 s for the pointer to come back, instead of 0.35 s. If it does not, the ring leaves and stays away until the pointer has been on the main display again. So working on the left side of the next display brings no ring, and doto sleeps meanwhile.
 - 40 pt at the top and bottom are ignored (menu bar, hot corners). Nothing triggers while a mouse button is held.
 - The ring appears at the pointer's height, 14 pt in from the edge, and follows along the edge. It freezes when you move toward it.
 
@@ -31,7 +34,7 @@ A to-do column that lives behind the right edge of the screen. Hover the edge, c
 | Pointer | Closes after |
 |---|---|
 | More than 20 pt outside | 0.08 s |
-| Within 20 pt of the border | 0.4 s, reversible |
+| Within 20 pt of the border, or just past the edge on the next display | 0.4 s, reversible |
 | Button held, or a menu open | does not close |
 
 - The keyboard goes back to your app the moment the panel starts to leave, not when it has gone.

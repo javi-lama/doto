@@ -4,7 +4,7 @@ A to-do column that lives behind the right edge of your Mac's screen.
 
 ![doto over light, dark and colourful backdrops](docs/preview.png)
 
-- **Hover** the right edge: a ring appears with the number of tasks left.
+- **Hover** the right edge: a ring appears with the number of tasks left. With several displays, that is the edge of your main one, and pushing a little past it works too.
 - **Click** it: your tasks slide in. **Move away**: they slide back.
 - No Dock icon, no menu bar icon, no account, no network. Tasks stay on this Mac unless you connect Claude, which then gets the names of all your sessions and the contents of those it reads.
 
