@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Drives the real app end to end and checks what reached the database. Takes about a minute.
+# Drives the real app end to end and checks what reached the database. Takes about two minutes.
 # Runs on a fake display with throwaway data: your pointer, keyboard and tasks are not touched.
 # macOS keeps menus on a real screen, so three flash for a moment in a corner.
 # After a failure the folder with the app's log and data is kept, and its path printed.
@@ -34,6 +34,14 @@ sql() { sqlite3 $db "$1" }
 mcp() { # tool, arguments: asks doto-mcp as Claude does, prints what Claude would read
   print -r -- '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"'$1'","arguments":'$2'}}' |
     DOTO_DATA_DIR=$work/data $app/Contents/MacOS/doto-mcp | json 'd["result"]["content"][0]["text"]'
+}
+claude_adds() { # how many times 20 tasks, the most one update may add
+  local session=$(mcp start_export '{}' | json 'd["sessions"][0]["id"]')
+  repeat $1; do
+    local plan=$(mcp read_session '{"session_id":"'$session'"}' | json 'json.dumps({"session_id": d["session"]["id"], "revision": d["revision"], "tasks": [{"id": t["id"]} for t in d["open"]] + [{"title": "Claude step %d" % (len(d["open"]) + i)} for i in range(20)]})')
+    local reply=$(mcp update_session "$plan")
+    [[ $reply == '{'* ]] || echo "update_session refused: $reply"
+  done
 }
 json() { /usr/bin/python3 -c "import json,sys; d=json.load(sys.stdin); print($1)" }
 # The main display ends at 2560, where the second one starts. Pushing the pointer past that shows the ring.
@@ -142,6 +150,8 @@ check "the panel shows Claude's new task first" "$(field)" "TEXT Open the templa
 drive "esc; sleep 0.4; click 190 160; sleep 0.5"
 check "and the reworded task second" "$(field)" "TEXT Write the objective {19, 0}"
 check "with the old words as a comment" "$(sql "SELECT c.body || ' on ' || t.title FROM comments c JOIN tasks t ON t.id = c.task_id")" "Was: objective on Write the objective"
+drive "esc; sleep 0.4; hover 190 122; sleep 0.3; click 360 122; sleep 0.5; type half a note; sleep 0.2; $leave"; claude_adds 1; drive "$open_panel"
+check "an unsent comment keeps the cursor when Claude adds tasks meanwhile" "$(field)" "TEXT half a note {11, 0}"
 
 # Typing must always go somewhere: a field that closes may not take the cursor or the next click with it.
 stop; rm -rf $work/data; mkdir $work/data; start; sleep 2.6
@@ -157,7 +167,7 @@ check "after deleting a row while editing another, too" "$(open_tasks)" "c3|d|e|
 stop; rm -rf $work/data; mv $work/before $work/data
 
 # macOS neither scrolls nor cuts slides short on a display nobody can see, so these need the real one.
-# The panel appears twice, for a few seconds each, once you have paused.
+# The panel appears several times, for a few seconds each, once you have paused.
 pause; start onscreen; sleep 2.6
 read edge middle <<< $(osascript -l JavaScript -e 'ObjC.import("AppKit"); const f = $.NSScreen.screens.js[0].frame; `${f.origin.x + f.size.width - 0.5} ${f.origin.y + f.size.height / 2}`')
 drive "pointer $edge $middle; sleep 0.4; pointer $(( edge - 36 )) $middle; click 38 38; sleep 0.8; scroll -200; sleep 0.4; scroll 5; sleep 0.4"
@@ -174,23 +184,34 @@ check "and then it is gone" "$(shown)" ""
 check "no errors logged" "$(cat $work/err)" ""
 
 # Claude saves a long list while the panel is closed. It starts short, so the panel also has to grow as it opens.
-stop; pause; mkdir $work/long; mv $work/data $work/before; mv $work/long $work/data; start onscreen; sleep 2.6
+restart_empty() { stop; pause; rm -rf $work/data; mkdir $work/data; start onscreen; sleep 2.6 }
 # Waits for the ring: now and then the first message arrives late, and a pointer that is gone at once shows nothing.
 reopen() {
   drive "pointer $edge $middle"
   for i in {1..10}; do [[ $(shown) == RingWindow ]] && break; sleep 0.1; done
   drive "sleep 0.2; pointer $(( edge - 36 )) $middle; click 38 38; sleep 1.2"
 }
-reopen; drive "paste a\\nb\\nc; return; sleep 0.6; pointer $(( edge - 900 )) $middle; sleep 1"
-session=$(mcp start_export '{}' | json 'd["sessions"][0]["id"]')
-# Twice, as one update adds 20 at most and a large display fits more.
-for part in 1 2; do
-  plan=$(mcp read_session '{"session_id":"'$session'"}' | json 'json.dumps({"session_id": d["session"]["id"], "revision": d["revision"], "tasks": [{"id": t["id"]} for t in d["open"]] + [{"title": "Claude step '$part'.%d" % i} for i in range(20)]})')
-  reply=$(mcp update_session "$plan")
-  [[ $reply == '{'* ]] || echo "update_session refused: $reply"
-done
-reopen
+away="pointer $(( edge - 900 )) $middle; sleep 1"
+restart_empty; reopen; drive "paste a\\nb\\nc; return; sleep 0.6; $away"
+claude_adds 2; reopen
 check "a long list from Claude opens at its top" "$(position)" "top"
+# These 20 scroll while the panel grows, and SwiftUI may repeat that scroll when the panel next changes size.
+restart_empty; reopen; drive "paste $(printf 'mine %s\\n' {1..20}); return; sleep 1.2; $away"
+claude_adds 1; reopen
+check "so does one that you had just added many tasks to" "$(position)" "top"
+drive "paste $(printf 'more %s\\n' {1..40}); return; sleep 1.2"
+check "your next tasks still take it to its end" "$(position)" "end"
+drive "$away"; reopen
+check "it stays there if Claude adds nothing" "$(position)" "end"
+drive "$away"; claude_adds 1; reopen
+check "and starts from its top again once Claude does" "$(position)" "top"
+# As many rows as just fit. A comment of four lines on the first one then makes the list too long.
+restart_empty; reopen
+rows=$(( ($(panel | awk '{print $5}') - 131) / 38 ))
+drive "paste $(printf 'row %s\\n' {1..$rows}); return; sleep 1.2"; fits=$(position)
+drive "hover 190 122; sleep 0.3; click 360 122; sleep 0.5; paste one\\ntwo\\nthree\\nfour; sleep 0.8"
+opened=$(position); [[ $opened == [12]" of "* ]] && opened=top  # Now and then macOS moves it a point by itself.
+check "a row that you open stays in sight when the list outgrows the panel" "$fits, then $opened" "0 of 0, then top"
 check "no errors logged while Claude saved" "$(cat $work/err)" ""
 stop
 echo; (( failures == 0 )) || { echo "$failures failed. Logs: $work"; exit 1 }

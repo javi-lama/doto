@@ -21,8 +21,9 @@ struct TasksScreen: View {
             ProgressLine(value: model.current?.progress ?? 0)
             // The list stays in place while empty, so the first task also arrives with its animation.
             // A list per session keeps switching sessions from looking like adding tasks.
+            // A new one after Claude added tasks starts at its top, wherever the old one had scrolled.
             TaskList(model: model, focus: focus)
-                .id(model.current?.id)
+                .id(ListID(session: model.current?.id, arrivals: model.arrivals))
                 .overlay { if model.tasks.isEmpty { empty } }
             Composer(ring: .number(model.tasks.count + 1), prompt: "New task", text: $model.taskDraft, focus: focus, screen: .tasks) {
                 withAnimation(Motion.layout) { model.submitTask() }
@@ -39,6 +40,11 @@ struct TasksScreen: View {
             EmptyNote(title: "No tasks yet", detail: "Type one below. Paste a list to add them all.")
         }
     }
+}
+
+private struct ListID: Hashable {
+    let session: UUID?
+    let arrivals: Set<UUID>
 }
 
 /// The only line in the panel, and it carries the day's progress.
@@ -101,22 +107,34 @@ private struct TaskList: View {
                 .animation(Motion.layout, value: model.tasks.map(\.id))
             }
             .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height - $0.containerSize.height } action: { _, hidden in
-                guard hidden > 0, followsEndUntil > .now else { return }
-                withAnimation(Motion.layout) { scroller.scrollTo(ScrollContent.id, anchor: .bottom) }
+                guard followsEndUntil > .now else { return }
+                if hidden >= 1 {
+                    withAnimation(Motion.layout) { scroller.scrollTo(ScrollContent.id, anchor: .bottom) }
+                } else {
+                    // The panel has grown to fit every row. SwiftUI would still repeat the scroll to the end the
+                    // next time the panel changes size, so give it another place to remember.
+                    scroller.scrollTo(ScrollContent.id, anchor: .top)
+                }
             }
             // The panel can be closed from the keyboard in the middle of a drag.
             .onChange(of: model.isReordering) { if !model.isReordering { drag = nil } }
             .onChange(of: model.tasks.map(\.id)) { old, new in
                 let added = new.filter { !old.contains($0) }
                 // Everything is new when the session changes, and then nothing is.
-                fresh = added.count < new.count || old.isEmpty ? Dictionary(uniqueKeysWithValues: added.enumerated().map { ($1, $0) }) : [:]
+                if added.count < new.count || old.isEmpty { lightUp(added) } else { fresh = [:] }
             }
+            // Claude's new tasks may be why this list has just replaced another.
+            .onAppear { lightUp(model.tasks.map(\.id).filter(model.arrivals.contains)) }
             .onChange(of: model.appendedByUser) {
                 followsEndUntil = .now + 0.8
                 // A full panel does not grow, and its list may have changed size before this ran.
                 withAnimation(Motion.layout) { scroller.scrollTo(ScrollContent.id, anchor: .bottom) }
             }
         }
+    }
+
+    private func lightUp(_ added: [UUID]) {
+        fresh = Dictionary(uniqueKeysWithValues: added.enumerated().map { ($1, $0) })
     }
 
     /// Reordering only pictures the new order until the drop, so the drag can change its mind freely.
