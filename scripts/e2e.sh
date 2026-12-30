@@ -36,8 +36,10 @@ mcp() { # tool, arguments: asks doto-mcp as Claude does, prints what Claude woul
     DOTO_DATA_DIR=$work/data $app/Contents/MacOS/doto-mcp | json 'd["result"]["content"][0]["text"]'
 }
 json() { /usr/bin/python3 -c "import json,sys; d=json.load(sys.stdin); print($1)" }
-open_panel="pointer 4071.5 -8500; sleep 0.3; pointer 4036 -8500; click 38 38; sleep 0.6"
-leave="pointer 3000 -8500; sleep 1"
+# The main display ends at 2560, where the second one starts. Pushing the pointer past that shows the ring.
+push="pointer 1500 -8500; pointer 2600 -8500; sleep 0.3"
+open_panel="$push; pointer 2524 -8500; click 38 38; sleep 0.6"
+leave="pointer 1500 -8500; sleep 1"
 
 stop; mkdir -p $work/data; start
 check "greets at launch" "$(shown)" "RingWindow"
@@ -45,14 +47,25 @@ sleep 2.6
 check "greeting leaves by itself" "$(shown)" ""
 check "with nothing on screen doto does not listen to the pointer" "$(listening)" "LISTENING false"
 
-drive "pointer 2500 -8500; pointer 2555 -8500; sleep 0.1; pointer 2600 -8500; sleep 0.3"
+drive "pointer 2500 -8500; pointer 2600 -8500; sleep 0.03; pointer 3000 -8500; sleep 0.4"
 check "crossing between displays shows nothing" "$(shown)" ""
-drive "pointer 4071.5 -8500 down; sleep 0.3"
-check "dragging at the edge shows nothing" "$(shown)" ""
-drive "pointer 4000 -8500; pointer 4071.5 -8500; sleep 0.3"
+drive "pointer 2600 -8500; sleep 0.4"
+check "nor does reaching the edge from the second display" "$(shown)" ""
+check "and doto does not listen there" "$(listening)" "LISTENING false"
+drive "pointer 4071.5 -8500; sleep 0.4"
+check "the second display's own edge shows nothing" "$(shown)" ""
+drive "pointer 2559.5 -8500 down; sleep 0.4; pointer 2600 -8500 down; sleep 0.3; pointer 2600 -8500; sleep 0.3"
+check "dragging past the edge shows nothing" "$(shown)" ""
+drive "$push"
+check "pushing past the edge shows the ring" "$(shown)" "RingWindow"
+check "on the main display only" "$(grep "^STATUS" $work/log | tail -1 | grep -oE "\{\{.*\}\}")" "{{2486, -8538}, {74, 76}}"
+sleep 1.2
+check "it leaves if the pointer stays on the second display" "$(shown)" ""
+check "and doto stops listening" "$(listening)" "LISTENING false"
+drive "pointer 2000 -8500; pointer 2559.5 -8500; sleep 0.4"
 check "resting at the edge shows the ring" "$(shown)" "RingWindow"
 check "and now it listens" "$(listening)" "LISTENING true"
-drive "pointer 4036 -8500; click 38 38; sleep 0.6"
+drive "pointer 2524 -8500; click 38 38; sleep 0.6"
 check "clicking the ring opens the panel" "$(shown)" "PanelWindow"
 
 drive "paste 1. PHQ-9 Perú\n2. APEIM\n3. TRSS\n4. SRQ-13; return; sleep 0.5"
@@ -72,15 +85,15 @@ check "dragging reorders" "$(sql "SELECT group_concat(title, '|') FROM (SELECT t
 drive "hover 190 122; sleep 0.3; click 360 122; sleep 0.5; type Ref. 35; return; sleep 0.4"
 check "commenting" "$(sql "SELECT c.body || ' on ' || t.title FROM comments c JOIN tasks t ON t.id = c.task_id")" "Ref. 35 on APEIM"
 
-drive "$leave"; pause; drive "pointer 4071.5 -8500; sleep 0.3; pointer 4036 -8500; rpress 38 38"
+drive "$leave"; pause; drive "$push; pointer 2524 -8500; rpress 38 38"
 check "right-clicking the ring opens its menu" "$(menu)" "MENU Open at Login|-|Quit doto"
-drive "pointer 3000 -8500; sleep 0.8"
+drive "pointer 1500 -8500; sleep 0.8"
 check "the ring stays while its menu is open" "$(shown)" "RingWindow"
 drive "closemenu; sleep 0.7; $open_panel; esc; sleep 0.3; rpress 190 122"
 check "right-clicking a task opens its menu" "$(menu)" "MENU Edit|Comment|-|Delete"
 drive "$leave"
 check "the panel stays while a menu is open" "$(shown)" "PanelWindow"
-drive "pointer 3900 -8500; pick Comment; sleep 0.5; type half a note; sleep 0.2"
+drive "pointer 2400 -8500; pick Comment; sleep 0.5; type half a note; sleep 0.2"
 
 drive "$leave"
 check "moving away closes the panel" "$(shown)" ""
@@ -92,7 +105,7 @@ check "Esc closes the row first" "$(shown)" "PanelWindow"
 drive "esc; sleep 1"
 check "Esc again closes the panel" "$(shown)" ""
 
-drive "pointer 3000 -8500; $open_panel; click 62 66; sleep 0.5; type Bariatrics hub; return; sleep 0.6; type Tabla 2; return; sleep 0.4"
+drive "$leave; $open_panel; click 62 66; sleep 0.5; type Bariatrics hub; return; sleep 0.6; type Tabla 2; return; sleep 0.4"
 check "a new session has its own list" "$(sql "SELECT s.title || ': ' || t.title FROM tasks t JOIN sessions s ON s.id = t.session_id WHERE s.title <> 'My tasks'")" "Bariatrics hub: Tabla 2"
 drive "click 62 66; sleep 0.1; boxes; sleep 0.5; click 190 183; sleep 0.1; boxes; sleep 0.6"
 check "only one text box can hold the cursor while screens change" "$(grep "^BOXES" $work/log | tail -2 | tr '\n' ' ')" "BOXES 1 BOXES 1 "
@@ -108,11 +121,11 @@ check "everything survives kill -9" "$(sql 'PRAGMA integrity_check; SELECT count
 
 sleep 2.6
 drive "$open_panel; paste $(printf 'extra %s\\n' {1..5}); return; sleep 0.8"
-check "the panel grows with its tasks" "$(panel)" "PANEL 228 570 of 926 clicks=true"
+check "the panel grows with its tasks" "$(panel)" "PANEL 687 570 of 1325 clicks=true"
 drive "paste $(printf 'more %s\\n' {1..30}); return; sleep 1"
-check "it stops growing at the end of the screen" "$(panel)" "PANEL 0 926 of 926 clicks=true"
-drive "pointer 3900 -8048; sleep 0.05"
-check "clicks beside the panel are not taken" "$(panel)" "PANEL 0 926 of 926 clicks=false"
+check "it stops growing at the end of the screen" "$(panel)" "PANEL 0 1325 of 1325 clicks=true"
+drive "pointer 2400 -7590; sleep 0.05"
+check "clicks beside the panel are not taken" "$(panel)" "PANEL 0 1325 of 1325 clicks=false"
 stop
 
 # Claude saves while doto runs. Starts from no tasks, so the rows are at known places.
@@ -122,9 +135,9 @@ session=$(mcp start_export '{}' | json 'd["sessions"][0]["id"]')
 plan=$(mcp read_session '{"session_id":"'$session'"}' | json 'json.dumps({"session_id": d["session"]["id"], "revision": d["revision"], "tasks": [{"title": "Open the template"}, {"id": d["open"][0]["id"], "title": "Write the objective"}, {"id": d["open"][1]["id"]}]})')
 reply=$(mcp update_session "$plan")
 [[ $reply == '{'* ]] || echo "update_session refused: $reply"  # A saved session comes back as JSON.
-drive "pointer 4071.5 -8500; sleep 0.3; speech"; sleep 0.1
+drive "$push; speech"; sleep 0.1
 check "the ring counts what Claude added" "$(grep -o "Open doto, [0-9]* tasks left" $work/log | tail -1)" "Open doto, 3 tasks left"
-drive "pointer 4036 -8500; click 38 38; sleep 0.6; click 190 122; sleep 0.5"
+drive "pointer 2524 -8500; click 38 38; sleep 0.6; click 190 122; sleep 0.5"
 check "the panel shows Claude's new task first" "$(field)" "TEXT Open the template {17, 0}"
 drive "esc; sleep 0.4; click 190 160; sleep 0.5"
 check "and the reworded task second" "$(field)" "TEXT Write the objective {19, 0}"
@@ -146,12 +159,12 @@ stop; rm -rf $work/data; mv $work/before $work/data
 # macOS neither scrolls nor cuts slides short on a display nobody can see, so these need the real one.
 # The panel appears twice, for a few seconds each, once you have paused.
 pause; start onscreen; sleep 2.6
-read edge middle <<< $(osascript -l JavaScript -e 'ObjC.import("AppKit"); const f = $.NSScreen.screens.js.map(s => s.frame).sort((a, b) => b.origin.x + b.size.width - a.origin.x - a.size.width)[0]; `${f.origin.x + f.size.width - 0.5} ${f.origin.y + f.size.height / 2}`')
+read edge middle <<< $(osascript -l JavaScript -e 'ObjC.import("AppKit"); const f = $.NSScreen.screens.js[0].frame; `${f.origin.x + f.size.width - 0.5} ${f.origin.y + f.size.height / 2}`')
 drive "pointer $edge $middle; sleep 0.4; pointer $(( edge - 36 )) $middle; click 38 38; sleep 0.8; scroll -200; sleep 0.4; scroll 5; sleep 0.4"
 scrolls=($(grep "^SCROLL" $work/log | awk '{print $2 - $4}'))
 check "a long list scrolls to its end and back" "$scrolls" "0 -50"
-# Where the list stands now, without moving it.
-position() { drive "scroll 0; sleep 0.4"; grep "^SCROLL" $work/log | tail -1 | awk '{print ($4 > 0 && $2 == 0) ? "top" : ($4 > 0 && $2 == $4) ? "end" : $2 " of " $4}' }
+# Where the list stands now, without moving it. Its end is within 2 points: rows are not whole points tall.
+position() { drive "scroll 0; sleep 0.4"; grep "^SCROLL" $work/log | tail -1 | awk '{print ($4 > 0 && $2 == 0) ? "top" : ($4 > 0 && $4 - $2 <= 2) ? "end" : $2 " of " $4}' }
 drive "scroll 200; sleep 0.4; paste added by hand; return; sleep 1"
 check "a task you add takes the long list to its end" "$(position)" "end"
 drive "pointer $(( edge - 300 )) $middle; sleep 0.05; pointer $(( edge - 900 )) $middle; sleep 0.35"
@@ -170,9 +183,12 @@ reopen() {
 }
 reopen; drive "paste a\\nb\\nc; return; sleep 0.6; pointer $(( edge - 900 )) $middle; sleep 1"
 session=$(mcp start_export '{}' | json 'd["sessions"][0]["id"]')
-plan=$(mcp read_session '{"session_id":"'$session'"}' | json 'json.dumps({"session_id": d["session"]["id"], "revision": d["revision"], "tasks": [{"id": t["id"]} for t in d["open"]] + [{"title": "Claude step %d" % i} for i in range(20)]})')
-reply=$(mcp update_session "$plan")
-[[ $reply == '{'* ]] || echo "update_session refused: $reply"
+# Twice, as one update adds 20 at most and a large display fits more.
+for part in 1 2; do
+  plan=$(mcp read_session '{"session_id":"'$session'"}' | json 'json.dumps({"session_id": d["session"]["id"], "revision": d["revision"], "tasks": [{"id": t["id"]} for t in d["open"]] + [{"title": "Claude step '$part'.%d" % i} for i in range(20)]})')
+  reply=$(mcp update_session "$plan")
+  [[ $reply == '{'* ]] || echo "update_session refused: $reply"
+done
 reopen
 check "a long list from Claude opens at its top" "$(position)" "top"
 check "no errors logged while Claude saved" "$(cat $work/err)" ""

@@ -57,7 +57,7 @@ import DotoCore
         DebugDriver.attach(to: self)
         #endif
         readPointer()
-        let display = displayWithPointer()
+        guard let display = tracker.home else { return }
         panel.warmUp(PanelGeometry.panelRect(on: display, y: display.visible.midY, height: PanelGeometry.panelMinHeight), on: display)
         update { $0.greet(on: display, for: 2.5, at: $1) }
     }
@@ -207,6 +207,7 @@ import DotoCore
         return realDisplays()
     }
 
+    /// The main display comes first. `NSScreen.main` is another thing: the screen with the keyboard.
     static func realDisplays() -> [Display] {
         NSScreen.screens.map { screen in
             let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
@@ -220,7 +221,7 @@ import DotoCore
         if let fakePointer { position = fakePointer.position }
         #endif
         return tracker.displays.first { $0.frame.insetBy(dx: -1, dy: -1).contains(position) }
-            ?? tracker.displays.first
+            ?? tracker.home
             ?? Display(id: 0, frame: .zero, visible: .zero)
     }
 }

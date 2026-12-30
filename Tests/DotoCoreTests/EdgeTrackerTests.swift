@@ -13,7 +13,28 @@ private let wall = CGPoint(x: 4071.5, y: 500)        // right edge of the laptop
 private let shared = CGPoint(x: 2555, y: 500)        // right edge of the external, laptop beyond
 private let middle = CGPoint(x: 3000, y: 500)
 
-private func tracker() -> EdgeTracker { EdgeTracker(displays: [external, laptop]) }
+/// The laptop is the main display. Its right edge is a wall.
+private func tracker() -> EdgeTracker { EdgeTracker(displays: [laptop, external]) }
+/// The external is the main display. The laptop continues past the lower part of its right edge.
+private func desk() -> EdgeTracker { EdgeTracker(displays: [external, laptop]) }
+
+/// A point `past` the right edge of the external display, or before it when negative.
+private func past(_ distance: CGFloat, y: CGFloat = 500) -> CGPoint { CGPoint(x: 2560 + distance, y: y) }
+
+/// Lets time pass with the pointer still, firing each deadline the way the app's timer does.
+private func rest(_ t: inout EdgeTracker, until end: TimeInterval) {
+    for _ in 0..<50 {
+        guard let deadline = t.deadline, deadline <= end else { return }
+        t.tick(at: deadline)
+    }
+    Issue.record("deadlines never end")
+}
+
+/// Whether nothing shows at any moment until `end`. Looking only at the end would miss a ring that came and went.
+private func staysHidden(_ t: inout EdgeTracker, until end: TimeInterval) -> Bool {
+    while t.phase == .hidden, let deadline = t.deadline, deadline <= end { t.tick(at: deadline) }
+    return t.phase == .hidden
+}
 
 private func openTracker() -> EdgeTracker {
     var t = tracker()
@@ -89,19 +110,20 @@ private func isOpen(_ t: EdgeTracker) -> Bool { if case .open = t.phase { true }
     }
 
     @Test func crossingToTheNextDisplayRevealsNothing() {
-        var t = tracker()
+        var t = desk()
         t.pointer(CGPoint(x: 2540, y: 500), at: 0)
         t.pointer(shared, at: 0.01)
         t.tick(at: 0.15)
         #expect(t.phase == .hidden, "the ring flashed on the way across")
-        t.pointer(CGPoint(x: 2570, y: 500), at: 0.16)
+        t.pointer(past(80), at: 0.16)
+        t.pointer(past(400), at: 0.2)
         t.tick(at: 5)
         #expect(t.phase == .hidden)
         #expect(t.deadline == nil)
     }
 
     @Test func restingOnASharedEdgeStillWorks() {
-        var t = tracker()
+        var t = desk()
         t.pointer(shared, at: 0)
         t.tick(at: 0.22)
         #expect(t.phase == .peeking(.init(display: external, y: 500)))
@@ -109,7 +131,7 @@ private func isOpen(_ t: EdgeTracker) -> Bool { if case .open = t.phase { true }
 
     /// Above the laptop the external display's edge is a real wall, so it uses the 3 pt strip.
     @Test func theSameEdgeIsAWallWhereNothingIsBeyondIt() {
-        var t = tracker()
+        var t = desk()
         t.pointer(CGPoint(x: 2555, y: 1200), at: 0)
         t.tick(at: 1)
         #expect(t.phase == .hidden)
@@ -303,26 +325,21 @@ private func isOpen(_ t: EdgeTracker) -> Bool { if case .open = t.phase { true }
 
 /// Random pointer walks. Specific tests cover the cases I thought of; this looks for the ones I did not.
 @Suite struct EdgeTrackerFuzzTests {
-    @Test(arguments: 0..<40) func invariantsHoldOnRandomWalks(seed: UInt64) {
+    @Test(arguments: 0..<40, [laptop, external]) func invariantsHoldOnRandomWalks(seed: UInt64, main: Display) {
         var rng = SplitMix(state: seed)
-        var t = tracker()
+        var t = main == laptop ? tracker() : desk()
+        let edge = main.frame.maxX
         var now = 0.0
         var outsideSince: Double?
         var down = false
         var (reveals, opens, closes) = (0, 0, 0)
         for step in 0..<3000 {
             let before = t.phase
-            // Half the points land near the right edges, where all the behaviour is.
-            let x: CGFloat = switch Int.random(in: 0..<4, using: &rng) {
-            case 0: .random(in: 4060...4072, using: &rng)
-            case 1: .random(in: 2545...2562, using: &rng)
-            case 2: .random(in: 3650...4072, using: &rng)
-            default: .random(in: 0...4072, using: &rng)
-            }
-            let p = CGPoint(x: x, y: .random(in: 0...1440, using: &rng))
+            let p = wander(near: edge, using: &rng)
             if Int.random(in: 0..<12, using: &rng) == 0 { down.toggle() }
             t.pointer(p, buttonDown: down, at: now)
             if case .hidden = before, isPeeking(t) { #expect(!down, "revealed during a drag, step \(step)") }
+            if case .peeking(let peek) = t.phase { #expect(peek.display == main, "ring on the wrong display, step \(step)") }
             if case .open(let open) = t.phase, !down {
                 let hot = CGRect(x: open.panel.minX, y: open.panel.minY, width: open.display.frame.maxX - open.panel.minX, height: open.panel.height)
                 outsideSince = hot.contains(p) ? nil : (outsideSince ?? now)
@@ -357,6 +374,18 @@ private func isOpen(_ t: EdgeTracker) -> Bool { if case .open = t.phase { true }
         // Without this the walk could pass by never doing anything.
         #expect(reveals > 20 && opens > 10 && closes > 10, "reveals \(reveals), opens \(opens), closes \(closes)")
     }
+}
+
+/// A random place on the desk. Most are near a right edge, where all the behaviour is.
+private func wander(near edge: CGFloat, using rng: inout SplitMix) -> CGPoint {
+    let x: CGFloat = switch Int.random(in: 0..<6, using: &rng) {
+    case 0, 1: .random(in: edge - 15...edge, using: &rng)
+    case 2: .random(in: edge - 420...edge, using: &rng)
+    case 3: .random(in: edge...edge + 200, using: &rng)
+    case 4: .random(in: 2545...2562, using: &rng)
+    default: .random(in: 0...4072, using: &rng)
+    }
+    return CGPoint(x: min(x, 4071.9), y: .random(in: 0...(x < 2560 ? 1440 : 981), using: &rng))
 }
 
 struct SplitMix: RandomNumberGenerator {
@@ -523,54 +552,80 @@ struct SplitMix: RandomNumberGenerator {
         #expect(!t.needsEveryMove)
     }
 
-    /// The tripwire must be hit wherever the ring could be revealed.
+    /// The tripwires must be hit wherever the ring could be revealed.
     @Test func everyRevealingPointIsBehindATripwire() {
-        for x in stride(from: 2500.0, to: 4072, by: 0.5) {
-            // A pointer is always on a display, whose right border already belongs to the next one.
-            for y in stride(from: 1.0, to: 1440, by: 97) where [external, laptop].contains(where: { $0.frame.contains(CGPoint(x: x, y: y)) }) {
-                var t = tracker()
-                t.pointer(CGPoint(x: x, y: y), at: 0)
-                t.tick(at: 5)
-                if isPeeking(t) { #expect(t.tripwires.contains { $0.contains(CGPoint(x: x, y: y)) }, "\(x), \(y)") }
+        for (start, home) in [(tracker(), middle), (desk(), past(-500))] {
+            var reveals = 0
+            for x in stride(from: 2500.0, to: 4072, by: 0.5) {
+                // A pointer is always on a display, whose right border already belongs to the next one.
+                for y in stride(from: 1.0, to: 1440, by: 97) where [external, laptop].contains(where: { $0.frame.contains(CGPoint(x: x, y: y)) }) {
+                    var t = start
+                    t.pointer(home, at: 0)
+                    t.pointer(CGPoint(x: x, y: y), at: 1)
+                    t.tick(at: 1.5)
+                    guard isPeeking(t) else { continue }
+                    reveals += 1
+                    #expect(t.tripwires.contains { $0.contains(CGPoint(x: x, y: y)) }, "\(x), \(y)")
+                }
             }
+            #expect(reveals > 20)
         }
-        #expect(tracker().tripwires.allSatisfy { $0.width <= 16 })
+    }
+
+    /// Someone working on the laptop's left side must not keep doto awake.
+    @Test func aPointerPastTheEdgeNeedsNoListeningUnlessARingMayShow() {
+        var t = desk()
+        t.pointer(past(400), at: 0)
+        t.pointer(past(60), at: 1)
+        #expect(!t.needsEveryMove, "it came from the laptop")
+        t.pointer(past(-300), at: 2)
+        t.pointer(past(60), at: 2.01)
+        #expect(t.needsEveryMove, "it came from the main display")
+        rest(&t, until: 9)
+        #expect(t.phase == .hidden && !t.needsEveryMove, "the ring has come and gone")
     }
 
     @Test func tripwiresFollowTheDisplays() {
-        var t = tracker()
+        var t = desk()
+        #expect(t.tripwires.count == 2, "one on the main display, one just past its edge")
         t.displays = [external]
-        #expect(t.tripwires.count == 1)
-        #expect(t.tripwires[0].maxX == external.frame.maxX)
+        #expect(t.tripwires == [CGRect(x: 2555, y: 0, width: 5, height: 1440)])
+        t.displays = []
+        #expect(t.tripwires.isEmpty)
     }
 
     /// The same walk, once hearing everything and once hearing only what the app now listens to.
     /// Any difference would be something the person at the Mac could notice.
-    @Test(arguments: 0..<40) func sleepingChangesNothing(seed: UInt64) {
+    @Test(arguments: 0..<40, [laptop, external]) func sleepingChangesNothing(seed: UInt64, main: Display) {
         var rng = SplitMix(state: seed &+ 1000)
-        var (all, few) = (tracker(), tracker())
-        var (now, down, heard) = (0.0, false, 0)
+        let start = main == laptop ? tracker() : desk()
+        var (all, few) = (start, start)
+        let edge = main.frame.maxX
+        var (now, down, moves, heard) = (0.0, false, 0, 0)
         var at = middle
         var reveals = 0
         func advance(_ t: inout EdgeTracker, to until: Double) {
             var guardrail = 0
             while let deadline = t.deadline, deadline <= until, guardrail < 50 { t.tick(at: max(deadline, now)); guardrail += 1 }
         }
-        for step in 0..<4000 {
-            let from = at
-            let x: CGFloat = switch Int.random(in: 0..<5, using: &rng) {
-            case 0: .random(in: 4056...4072, using: &rng)
-            case 1: .random(in: 2540...2564, using: &rng)
-            case 2: .random(in: 3650...4072, using: &rng)
-            case 3: at.x + .random(in: -3...3, using: &rng)
-            default: .random(in: 0...4072, using: &rng)
-            }
-            at = CGPoint(x: min(max(x, 0), 4071.9), y: .random(in: 0...1440, using: &rng))
-            let pressed = Int.random(in: 0..<14, using: &rng) == 0
-            if pressed { down.toggle() }
-            let crossed = few.tripwires.contains { $0.contains(at) && !$0.contains(from) }
+        /// macOS reports a tripwire when the pointer enters it and when it leaves.
+        func move(to next: CGPoint, pressed: Bool) {
+            let crossed = few.tripwires.contains { $0.contains(next) != $0.contains(at) }
+            at = next
+            moves += 1
             all.pointer(at, buttonDown: down, at: now)
             if few.needsEveryMove || crossed || pressed { few.pointer(at, buttonDown: down, at: now); heard += 1 }
+        }
+        for step in 0..<4000 {
+            let isNudge = Int.random(in: 0..<5, using: &rng) == 0
+            let next = isNudge ? CGPoint(x: min(max(at.x + .random(in: -3...3, using: &rng), 0), 4071.9), y: min(at.y, 981)) : wander(near: edge, using: &rng)
+            // No hand crosses the whole tripwire between two reports, so nor does this walk.
+            if (at.x < edge) != (next.x < edge) {
+                move(to: CGPoint(x: edge + .random(in: 0..<140, using: &rng), y: at.x < edge ? next.y : at.y), pressed: false)
+            }
+            let pressed = Int.random(in: 0..<14, using: &rng) == 0
+            if pressed { down.toggle() }
+            move(to: next, pressed: pressed)
             #expect(all.phase == few.phase, "step \(step)")
             if isPeeking(all) { reveals += 1 }
             switch Int.random(in: 0..<40, using: &rng) {
@@ -589,6 +644,247 @@ struct SplitMix: RandomNumberGenerator {
             now = until
             guard all.phase == few.phase else { Issue.record("\(all.phase) but \(few.phase), step \(step)"); return }
         }
-        #expect(reveals > 20 && heard < 3900, "reveals \(reveals), heard \(heard)")
+        #expect(reveals > 20 && heard < moves * 9 / 10, "reveals \(reveals), heard \(heard) of \(moves)")
+    }
+}
+
+/// doto lives on the right edge of the main display, also when another display continues past it.
+/// Nothing stops a pointer there, so it overshoots.
+@Suite struct MainDisplayTests {
+    /// The bug: pushing the pointer to the right of the main display showed nothing, because it slid onto the next one.
+    @Test(arguments: [CGFloat(0), 5, 50, 140]) func overshootingTheEdgeRevealsTheRingOnTheMainDisplay(distance: CGFloat) {
+        var t = desk()
+        t.pointer(past(-300), at: 0)
+        t.pointer(past(distance), at: 0.016)
+        #expect(t.phase == .hidden)
+        rest(&t, until: 0.2)
+        #expect(t.phase == .peeking(.init(display: external, y: 500)))
+    }
+
+    /// Hands speed up and slow down smoothly. Only where they stop tells a push from a crossing.
+    @Test(arguments: 0..<200) func aHandThatStopsPastTheEdgeRevealsAndOneThatCrossesDoesNot(seed: UInt64) {
+        var rng = SplitMix(state: seed)
+        let isCrossing = seed % 2 == 0
+        let stop: CGFloat = isCrossing ? .random(in: 300...1500, using: &rng) : .random(in: 1...140, using: &rng)
+        let start: CGFloat = -.random(in: 200...1800, using: &rng)
+        let length = Double(stop - start)
+        let duration = .random(in: 0.3...0.75, using: &rng) * (0.6 + 0.4 * length / 1000)
+        var t = desk()
+        var (now, revealed) = (Double.random(in: 0...0.008, using: &rng), false)
+        while now < duration + 0.3 {
+            let s = min(now / duration, 1)
+            t.pointer(past(start + length * (10 * pow(s, 3) - 15 * pow(s, 4) + 6 * pow(s, 5))), at: now)
+            now += 1 / 120
+            rest(&t, until: now)
+            if isPeeking(t) { revealed = true }
+        }
+        #expect(revealed != isCrossing, "stopped \(stop) past the edge after \(duration) s")
+    }
+
+    @Test func theOtherDisplaysOwnEdgeIsQuiet() {
+        var t = desk()
+        t.pointer(middle, at: 0)
+        t.pointer(wall, at: 1)
+        #expect(t.phase == .hidden && t.deadline == nil && !t.needsEveryMove)
+    }
+
+    /// Sidebars and window buttons sit there. Using them is not a call for doto.
+    @Test func arrivingFromTheOtherDisplayRevealsNothing() {
+        var t = desk()
+        t.pointer(past(400), at: 0)
+        t.pointer(past(60), at: 0.1)
+        #expect(staysHidden(&t, until: 5))
+    }
+
+    @Test func comingHomeRevealsNothing() {
+        var t = desk()
+        for (step, distance) in [CGFloat(400), 120, 60, 20, -6, -30, -400].enumerated() {
+            t.pointer(past(distance), at: Double(step) * 0.016)
+            #expect(t.phase == .hidden)
+        }
+        #expect(staysHidden(&t, until: 5))
+    }
+
+    @Test func aRingWaitsForThePointerToComeBack() {
+        var t = desk()
+        t.pointer(past(-300), at: 0)
+        t.pointer(past(90), at: 0.1)
+        rest(&t, until: 0.3)
+        // It keeps the pointer's height, so going straight back always meets it.
+        t.pointer(past(110, y: 640), at: 0.5)
+        #expect(t.phase == .peeking(.init(display: external, y: 640)))
+        rest(&t, until: 0.85)
+        let ring = PanelGeometry.ringRect(on: external, y: 640)
+        t.pointer(CGPoint(x: ring.midX, y: ring.midY), at: 0.85)
+        rest(&t, until: 5)
+        #expect(isPeeking(t))
+        t.clickRing(at: 5)
+        guard case .open(let open) = t.phase else { Issue.record("not open"); return }
+        #expect(open.display == external)
+    }
+
+    /// Someone who went to the laptop to work must not have a ring waiting on the other display.
+    @Test func aPointerParkedPastTheEdgeLosesTheRingUntilItHasBeenHome() {
+        var t = desk()
+        t.pointer(past(-300), at: 0)
+        t.pointer(past(40), at: 0.1)
+        rest(&t, until: 0.9)
+        #expect(isPeeking(t))
+        rest(&t, until: 1.05)
+        #expect(t.phase == .hidden)
+        t.pointer(past(45), at: 3)
+        #expect(staysHidden(&t, until: 4))
+        t.pointer(past(400), at: 5)
+        t.pointer(past(40), at: 6)
+        #expect(staysHidden(&t, until: 7))
+        t.pointer(past(-300), at: 8)
+        t.pointer(past(40), at: 8.1)
+        rest(&t, until: 8.3)
+        #expect(isPeeking(t))
+    }
+
+    @Test func draggingAcrossRevealsNothingEvenAfterTheRelease() {
+        var t = desk()
+        t.pointer(past(-300), buttonDown: true, at: 0)
+        t.pointer(past(50), buttonDown: true, at: 0.1)
+        #expect(staysHidden(&t, until: 1))
+        t.pointer(past(50), at: 1)
+        #expect(staysHidden(&t, until: 5))
+    }
+
+    @Test func clickingPastTheEdgeRevealsNothing() {
+        var t = desk()
+        t.pointer(past(-300), at: 0)
+        t.pointer(past(50), at: 0.1)
+        t.pointer(past(50), buttonDown: true, at: 0.15)
+        t.pointer(past(50), at: 0.2)
+        #expect(staysHidden(&t, until: 5))
+    }
+
+    @Test(arguments: [CGFloat(1), 39, 981]) func cornersStayQuietPastTheEdge(y: CGFloat) {
+        // The laptop's top is in the middle of the external's edge, so only the bottom is a corner here.
+        var t = desk()
+        t.pointer(past(-300, y: y), at: 0)
+        t.pointer(past(50, y: y), at: 0.1)
+        rest(&t, until: 0.5)
+        #expect(isPeeking(t) == (y == 981))
+    }
+
+    private func openDesk() -> (tracker: EdgeTracker, inside: CGPoint) {
+        var t = desk()
+        t.pointer(past(-300), at: 0)
+        t.pointer(past(50), at: 0.1)
+        rest(&t, until: 0.3)
+        t.pointer(past(-36), at: 0.4)
+        t.clickRing(at: 0.5)
+        t.pointer(past(-100), at: 1)
+        return (t, past(-100))
+    }
+
+    /// The panel's buttons are close to an edge that stops nobody.
+    @Test func slippingOffAnOpenPanelPastTheEdgeIsForgiven() {
+        var (t, inside) = openDesk()
+        t.pointer(past(90), at: 2)
+        rest(&t, until: 2.35)
+        #expect(isOpen(t))
+        t.pointer(inside, at: 2.36)
+        rest(&t, until: 9)
+        #expect(isOpen(t))
+        t.pointer(past(700), at: 10)
+        rest(&t, until: 10.1)
+        #expect(t.phase == .hidden, "that was not a slip")
+    }
+
+    @Test(arguments: [false, true]) func aPanelThatClosesPastTheEdgeIsNotFollowedByARing(byEscape: Bool) {
+        var (t, _) = openDesk()
+        t.pointer(past(90), at: 2)
+        if byEscape { t.dismiss() } else { rest(&t, until: 2.41) }
+        #expect(t.phase == .hidden)
+        t.pointer(past(92), at: 2.5)
+        #expect(staysHidden(&t, until: 9))
+    }
+
+    struct Arrangement: CustomTestStringConvertible, Sendable {
+        var testDescription: String
+        var main: CGRect
+        var others: [CGRect]
+        /// Heights where another display is past the main one's right edge, and where nothing is.
+        var shared: [CGFloat] = []
+        var walls: [CGFloat] = []
+
+        var displays: [Display] { ([main] + others).enumerated().map { Display(id: UInt32($0 + 1), frame: $1, visible: $1) } }
+    }
+
+    static let arrangements = [
+        Arrangement(testDescription: "main left", main: external.frame, others: [laptop.frame], shared: [500, 900], walls: [1000, 1300]),
+        Arrangement(testDescription: "main right", main: CGRect(x: 0, y: 0, width: 1512, height: 982), others: [CGRect(x: -2560, y: -100, width: 2560, height: 1440)], walls: [100, 900]),
+        Arrangement(testDescription: "main laptop, external on its right and lower", main: CGRect(x: 0, y: 0, width: 1512, height: 982), others: [CGRect(x: 1512, y: -900, width: 2560, height: 1440)], shared: [100, 500], walls: [600, 900]),
+        Arrangement(testDescription: "main below", main: CGRect(x: 0, y: 0, width: 1512, height: 982), others: [CGRect(x: -500, y: 982, width: 2560, height: 1440)], walls: [100, 900]),
+        Arrangement(testDescription: "main above", main: CGRect(x: 0, y: 0, width: 2560, height: 1440), others: [CGRect(x: 2000, y: -982, width: 1512, height: 982)], walls: [100, 1300]),
+        Arrangement(testDescription: "two on the right", main: CGRect(x: 0, y: 0, width: 2560, height: 1440), others: [CGRect(x: 2560, y: 700, width: 1000, height: 740), CGRect(x: 2560, y: -100, width: 1200, height: 800)], shared: [100, 690, 710, 1300]),
+        Arrangement(testDescription: "one on each side", main: CGRect(x: 0, y: 0, width: 2560, height: 1440), others: [CGRect(x: -1512, y: 0, width: 1512, height: 982), CGRect(x: 2560, y: 0, width: 1512, height: 982)], shared: [500], walls: [1200]),
+        Arrangement(testDescription: "alone", main: laptop.frame, others: [], walls: [100, 900]),
+    ]
+
+    @Test(arguments: arrangements) func itWorksHoweverTheDisplaysStand(_ desk: Arrangement) {
+        let displays = desk.displays
+        let edge = desk.main.maxX
+        for (heights, x) in [(desk.shared, edge + 60), (desk.walls, edge - 0.5)] {
+            for y in heights {
+                var t = EdgeTracker(displays: displays)
+                t.pointer(CGPoint(x: edge - 500, y: y), at: 0)
+                t.pointer(CGPoint(x: x, y: y), at: 0.1)
+                rest(&t, until: 0.25)
+                #expect(t.phase == .peeking(.init(display: displays[0], y: y)), "at height \(y)")
+            }
+        }
+        // With "Displays have separate Spaces", macOS shows a window on one display only.
+        for strip in EdgeTracker(displays: displays).tripwires {
+            #expect(displays.filter { $0.frame.contains(strip) }.count == 1, "\(strip) is not on exactly one display")
+            #expect(strip.width > 0 && strip.height > 0)
+        }
+    }
+
+    /// Dragging the menu bar to the other display in System Settings moves every origin.
+    @Test func aNewMainDisplayTakesOverAtOnce() {
+        var t = desk()
+        t.pointer(past(-300), at: 0)
+        t.pointer(past(50), at: 0.1)
+        rest(&t, until: 0.3)
+        #expect(isPeeking(t))
+        let laptop = Display(id: 2, frame: CGRect(x: 0, y: 0, width: 1512, height: 982), visible: CGRect(x: 0, y: 0, width: 1512, height: 950))
+        let external = Display(id: 1, frame: CGRect(x: -2560, y: 0, width: 2560, height: 1440), visible: CGRect(x: -2560, y: 0, width: 2560, height: 1440))
+        t.displays = [laptop, external]
+        #expect(t.phase == .hidden)
+        t.pointer(CGPoint(x: -300, y: 500), at: 1)
+        t.pointer(CGPoint(x: -4, y: 500), at: 1.1)
+        #expect(staysHidden(&t, until: 3), "the old edge still works")
+        t.pointer(CGPoint(x: 50, y: 500), at: 3.1)
+        #expect(staysHidden(&t, until: 5), "the old edge still works")
+        t.pointer(CGPoint(x: 1511.5, y: 500), at: 6)
+        rest(&t, until: 6.1)
+        #expect(t.phase == .peeking(.init(display: laptop, y: 500)))
+    }
+
+    @Test func pluggingInASecondDisplayLeavesAnOpenPanelAlone() {
+        var t = EdgeTracker(displays: [external])
+        t.pointer(past(-0.5), at: 0)
+        rest(&t, until: 0.1)
+        t.clickRing(at: 0.2)
+        t.displays = [external, laptop]
+        #expect(isOpen(t))
+    }
+
+    @Test func losingEveryDisplayIsSurvived() {
+        var (t, inside) = openDesk()
+        t.displays = []
+        #expect(t.phase == .hidden)
+        t.pointer(inside, at: 3)
+        #expect(staysHidden(&t, until: 9) && !t.needsEveryMove)
+        t.displays = [external, laptop]
+        t.pointer(past(-300), at: 10)
+        t.pointer(past(50), at: 10.1)
+        rest(&t, until: 10.3)
+        #expect(isPeeking(t))
     }
 }

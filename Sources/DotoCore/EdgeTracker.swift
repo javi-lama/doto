@@ -3,6 +3,9 @@ import Foundation
 
 /// Decides when the ring shows, and when the panel opens and closes.
 ///
+/// The ring lives on the right edge of the main display, called home here. Where another display continues
+/// past that edge nothing stops the pointer, so one that comes from home and halts just beyond counts too.
+///
 /// Pure: pointer positions and times go in, a `phase` comes out. When `deadline` is set, the owner
 /// calls `tick` at that time, because a resting pointer sends no events.
 public struct EdgeTracker: Sendable {
@@ -48,8 +51,13 @@ public struct EdgeTracker: Sendable {
         /// Wider and slower where another display continues past the edge, so crossing over does nothing.
         static let sharedStrip: CGFloat = 12
         static let sharedDwell = 0.22
+        /// How far past a shared edge a push may end. A pointer on its way elsewhere is through this in less than the dwell.
+        static let landing: CGFloat = 150
+        static let landingDwell = 0.1
         static let cornerGuard: CGFloat = 40
         static let ringLinger = 0.35
+        /// Long enough to see the ring from the next display and come back.
+        static let ringLingerAway = 0.8
         static let ringReach: CGFloat = 20
         static let nearMargin: CGFloat = 20
         static let nearLinger = 0.4
@@ -60,29 +68,37 @@ public struct EdgeTracker: Sendable {
         static let slack = 0.001
     }
 
-    private struct Edge: Equatable {
-        var display: Display
-        var isShared: Bool
-        var dwell: TimeInterval { isShared ? Tuning.sharedDwell : Tuning.wallDwell }
+    /// Where the pointer is at the edge: against a wall, just before the next display, or just past it.
+    private enum Edge {
+        case wall, shared, beyond
+
+        var dwell: TimeInterval {
+            switch self {
+            case .wall: Tuning.wallDwell
+            case .shared: Tuning.sharedDwell
+            case .beyond: Tuning.landingDwell
+            }
+        }
     }
 
     public private(set) var phase: Phase = .hidden
     /// When to call `tick` next, if the pointer stays still.
     public private(set) var deadline: TimeInterval?
 
-    /// Strips along the right edges, a little wider than where the ring is revealed. While `needsEveryMove`
-    /// is false, the owner may stop reporting moves until the pointer enters one of them.
-    public private(set) var tripwires: [CGRect]
+    /// The strip along home's right edge, a little wider than where the ring is revealed, and the landings past it.
+    /// While `needsEveryMove` is false, the owner may report only when the pointer enters or leaves one of these.
+    public var tripwires: [CGRect] { strip.map { [$0] + landings } ?? [] }
 
     /// Whether the next pointer move could change anything.
     public var needsEveryMove: Bool {
-        // Looser than the tripwires: a pointer at the very border must not count as gone once it has crossed.
-        phase != .hidden || justClosed != nil || tripwires.contains { $0.insetBy(dx: -2, dy: -2).contains(point) }
+        // Looser than the strip: a pointer at the very border must not count as gone once it has crossed.
+        phase != .hidden || justClosed != nil || isPastEdge || strip?.insetBy(dx: -2, dy: -2).contains(point) == true
     }
 
+    /// The main display first, as macOS lists them.
     public var displays: [Display] {
         didSet {
-            tripwires = Self.tripwires(along: displays)
+            measure()
             let current: Display? = switch phase {
             case .hidden: nil
             case .peeking(let peek): peek.display
@@ -92,10 +108,18 @@ public struct EdgeTracker: Sendable {
         }
     }
 
+    public var home: Display? { displays.first }
+    private var strip: CGRect?
+    /// Where a pointer lands when it overshoots home's right edge. One for each display there, since a window
+    /// may not show on two.
+    private var landings: [CGRect] = []
+
     /// The height the panel's content needs.
     private var panelHeight = PanelGeometry.panelMinHeight
 
     private var point = CGPoint(x: -1, y: -1)
+    /// Tells a push past the edge from work on the display beyond it.
+    private var cameFromHome = false
     private var pressOrigin: CGPoint?
     private var isMenuOpen = false
     private var armed: (edge: Edge, since: TimeInterval)?
@@ -107,7 +131,7 @@ public struct EdgeTracker: Sendable {
 
     public init(displays: [Display]) {
         self.displays = displays
-        tripwires = Self.tripwires(along: displays)
+        measure()
     }
 
     // MARK: Input
@@ -118,6 +142,11 @@ public struct EdgeTracker: Sendable {
             pressOrigin = nil
         } else if pressOrigin == nil {
             pressOrigin = position
+        }
+        if isHome {
+            cameFromHome = true
+        } else if buttonDown || !isOnLanding {
+            cameFromHome = false
         }
         update(at: now)
     }
@@ -148,7 +177,7 @@ public struct EdgeTracker: Sendable {
     public mutating func dismiss() {
         hide()
         // Elsewhere there is nothing to leave, and leaving might never be reported.
-        mustLeaveStrip = edge(at: point) != nil
+        mustLeaveStrip = edge != nil
     }
 
     /// Call when the content's height changes, open or not.
@@ -182,7 +211,11 @@ public struct EdgeTracker: Sendable {
         justClosed = nil
     }
 
-    private mutating func hide() { show(.hidden) }
+    private mutating func hide() {
+        show(.hidden)
+        // Past the edge the same push may not bring the ring back.
+        if !isHome { cameFromHome = false }
+    }
 
     private mutating func update(at now: TimeInterval) {
         deadline = nil
@@ -206,7 +239,7 @@ public struct EdgeTracker: Sendable {
                 return
             }
         }
-        guard let edge = edge(at: point) else {
+        guard let home, let edge else {
             armed = nil
             mustLeaveStrip = false
             return
@@ -218,7 +251,9 @@ public struct EdgeTracker: Sendable {
         if armed?.edge != edge { armed = (edge, now) }
         guard let armed else { return }
         if now - armed.since >= edge.dwell - Tuning.slack {
-            show(.peeking(Peek(display: edge.display, y: point.y)))
+            show(.peeking(Peek(display: home, y: point.y)))
+            // Past the edge the ring starts its wait at once, even if the pointer never moves again.
+            update(at: now)
         } else {
             deadline = armed.since + edge.dwell
         }
@@ -226,16 +261,19 @@ public struct EdgeTracker: Sendable {
 
     private mutating func updatePeek(_ peek: Peek, at now: TimeInterval) {
         if let greetsUntil, now < greetsUntil - Tuning.slack, !isMenuOpen {
-            if edge(at: point)?.display != peek.display {
+            if edge == nil {
                 deadline = greetsUntil
                 return
             }
         }
         greetsUntil = nil
-        if let edge = edge(at: point), edge.display == peek.display {
-            leftAt = nil
+        if let edge {
             if pressOrigin == nil { phase = .peeking(Peek(display: peek.display, y: point.y)) }
-            return
+            // Past the edge the ring follows the pointer, but does not wait for ever.
+            if edge != .beyond {
+                leftAt = nil
+                return
+            }
         }
         let ring = PanelGeometry.ringRect(on: peek.display, y: peek.y).insetBy(dx: -Tuning.ringReach, dy: -Tuning.ringReach)
         let reach = CGRect(x: ring.minX, y: ring.minY, width: peek.display.frame.maxX - ring.minX, height: ring.height)
@@ -243,7 +281,7 @@ public struct EdgeTracker: Sendable {
             leftAt = nil
             return
         }
-        close(after: Tuning.ringLinger, at: now)
+        close(after: isHome ? Tuning.ringLinger : Tuning.ringLingerAway, at: now)
     }
 
     private mutating func updateOpen(_ open: Open, at now: TimeInterval) {
@@ -265,7 +303,7 @@ public struct EdgeTracker: Sendable {
             return
         }
         guard open.hasEntered else { return }
-        let isNear = open.hotArea.insetBy(dx: -Tuning.nearMargin, dy: -Tuning.nearMargin).contains(point)
+        let isNear = open.hotArea.insetBy(dx: -Tuning.nearMargin, dy: -Tuning.nearMargin).contains(point) || edge == .beyond
         if close(after: isNear ? Tuning.nearLinger : Tuning.farLinger, at: now) {
             justClosed = (open, now)
             deadline = now + Tuning.reopenWindow
@@ -287,27 +325,25 @@ public struct EdgeTracker: Sendable {
 
     // MARK: Edges
 
-    private static func tripwires(along displays: [Display]) -> [CGRect] {
-        displays.map { display in
-            let frame = display.frame
-            let isShared = displays.contains { $0.id != display.id && $0.frame.intersects(CGRect(x: frame.maxX, y: frame.minY, width: 1, height: frame.height)) }
-            let width = (isShared ? Tuning.sharedStrip : Tuning.wallStrip) + 2
-            return CGRect(x: frame.maxX - width, y: frame.minY, width: width, height: frame.height)
-        }
+    private var isHome: Bool { home?.frame.contains(point) == true }
+    private var isPastEdge: Bool { cameFromHome && isOnLanding }
+    private var isOnLanding: Bool { landings.contains { $0.contains(point) } }
+
+    private mutating func measure() {
+        guard let frame = home?.frame else { return (strip, landings) = (nil, []) }
+        let beyond = CGRect(x: frame.maxX, y: frame.minY, width: Tuning.landing, height: frame.height)
+        landings = displays.dropFirst().map { $0.frame.intersection(beyond) }.filter { !$0.isEmpty }
+        let width = (landings.isEmpty ? Tuning.wallStrip : Tuning.sharedStrip) + 2
+        strip = CGRect(x: frame.maxX - width, y: frame.minY, width: width, height: frame.height)
     }
 
-    private func edge(at p: CGPoint) -> Edge? {
-        guard let display = displays.first(where: { $0.frame.minX <= p.x && p.x <= $0.frame.maxX && $0.frame.minY <= p.y && p.y <= $0.frame.maxY && !startsNextDisplay(p, after: $0) }) else { return nil }
-        let frame = display.frame
-        guard p.y > frame.minY + Tuning.cornerGuard, p.y < frame.maxY - Tuning.cornerGuard else { return nil }
-        let beyond = CGPoint(x: frame.maxX + 1, y: p.y)
-        let isShared = displays.contains { $0.id != display.id && $0.frame.contains(beyond) }
-        let strip = isShared ? Tuning.sharedStrip : Tuning.wallStrip
-        return p.x >= frame.maxX - strip ? Edge(display: display, isShared: isShared) : nil
-    }
-
-    /// A point exactly on a shared border belongs to the display on the right.
-    private func startsNextDisplay(_ p: CGPoint, after display: Display) -> Bool {
-        p.x == display.frame.maxX && displays.contains { $0.id != display.id && $0.frame.contains(p) }
+    private var edge: Edge? {
+        guard let frame = home?.frame, point.y > frame.minY + Tuning.cornerGuard, point.y < frame.maxY - Tuning.cornerGuard else { return nil }
+        // A point exactly on a shared border belongs to the display on the right.
+        if isOnLanding { return isPastEdge ? .beyond : nil }
+        guard frame.minX <= point.x, point.x <= frame.maxX else { return nil }
+        let isShared = landings.contains { $0.minY <= point.y && point.y < $0.maxY }
+        guard point.x >= frame.maxX - (isShared ? Tuning.sharedStrip : Tuning.wallStrip) else { return nil }
+        return isShared ? .shared : .wall
     }
 }
